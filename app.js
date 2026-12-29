@@ -100,10 +100,7 @@
   function navegar(k) {
     if (k === "sair") return sair();
     if (k === "config") { st.tela = "config"; }
-    else if (k === "relatorios") {
-      if (!st.finalizado) return aviso("O relatório aparece depois de “Finalizar e gerar relatório”.");
-      st.tela = "relatorio";
-    } else if (k === "varredura") {
+    else if (k === "relatorios") { st.tela = "relatorios"; } else if (k === "varredura") {
       st.tela = "inicio";
       if (!st.cel) { desenhar(); return aviso("Conecte um celular para fazer a varredura."); }
       if (!st.apps.length) { desenhar(); return varrer(); }
@@ -115,7 +112,8 @@
   }
   function pagina() {
     if (st.tela === "config") return ["config", "Configurações", "Personalize a forma como o Nêmesis analisa e protege o dispositivo."];
-    if (st.tela === "relatorio" && st.finalizado) return ["relatorios", "Relatório de limpeza", "Confira os resultados desta sessão."];
+    if (st.tela === "relatorio" && st.finalizado) return ["relatorios", "Relatório de limpeza", st.relDaLista ? "Relatório salvo de uma limpeza anterior." : "Confira os resultados desta sessão."];
+    if (st.tela === "relatorios") return ["relatorios", "Relatórios", "Relatórios das limpezas finalizadas, guardados na sua conta."];
     if (!st.cel) return ["inicio", "Visão geral", "Conecte um dispositivo para começar a análise de segurança."];
     if (st.tela === "finalizar") return ["varredura", "Finalizar limpeza", "Revise os itens pendentes antes de concluir."];
     const f = {
@@ -171,7 +169,7 @@
     st.confiaveis = new Set(r.data.map((x) => x.pacote));
   }
   async function carregarHistorico() {
-    const r = await sb.from("limpeza_varreduras").select("id,aparelho,android,resumo,criado_em").order("criado_em", { ascending: false }).limit(15);
+    const r = await sb.from("limpeza_varreduras").select("id,aparelho,android,resumo,criado_em").order("criado_em", { ascending: false }).limit(60);
     checar(r, "carregar o histórico");
     st.historico = r.data;
   }
@@ -246,7 +244,7 @@
       st.apps = lista.map((a) => ({ ...a, nome: R.nomeAmigavel(a.pacote), desativado: st.desativados.has(a.pacote), ...R.avaliar(a, ctx) }))
         .sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
       st.marcados = new Set(st.apps.filter((a) => a.preMarcar).map((a) => a.pacote));
-      st.filtro = "suspeitos"; st.baseConsultada = null; st.foco = null; st.ultimoCache = null;
+      st.filtro = "suspeitos"; st.baseConsultada = null; st.foco = null; st.ultimoCache = null; st.relatorioSalvo = null;
       if (st.inicio && st.inicio.totalApps === null) { st.inicio.totalApps = st.apps.length; st.inicio.suspeitos = suspeitos().length; }
       await salvarVarredura();
       aviso(`Varredura concluída: ${st.apps.length} apps instalados`);
@@ -404,6 +402,7 @@
       livre_kb: st.armaz ? st.armaz.livreKb : null,
       suspeitos: s.slice(0, 150).map((a) => ({ p: a.pacote, n: a.nivel, m: a.motivos.map((x) => x.t).slice(0, 6), v: a.virus ? a.virus.assinatura || "sim" : undefined })),
       acoes: st.acoes.slice(-200),
+      relatorio: st.relatorioSalvo || undefined,
     };
   }
   async function salvarVarredura() {
@@ -563,6 +562,9 @@
     // o relatório é montado antes, porque depois a conexão cai
     try { st.armaz = R.lerArmazenamento(await sh("df -k /data")) || st.armaz; } catch (e) { /* segue */ }
     st.finalizado = montarRelatorio();
+    st.relatorioSalvo = st.finalizado; st.relDaLista = false;
+    // guarda o relatório junto com a varredura (cria uma se ainda não houver)
+    if (!st.varreduraId) await salvarVarredura();
     await registrarAcao({ acao: "finalizar", desligou_depuracao: desligar, reiniciou: reiniciar });
     const cmd = [desligar ? "settings put global adb_enabled 0" : "", reiniciar ? "svc power reboot || reboot" : ""].filter(Boolean).join("; ");
     if (cmd) {
@@ -699,6 +701,38 @@
       await salvarConfig({ extras: [...cfgAtual().extras, v].slice(0, 100) }); desenhar();
     };
   }
+  // ---------------- relatórios salvos ----------------
+  const comRelatorio = () => st.historico.filter((h) => h.resumo && h.resumo.relatorio);
+  function abrirRelatorioSalvo(id) {
+    const h = st.historico.find((x) => String(x.id) === String(id));
+    if (!h || !h.resumo || !h.resumo.relatorio) return aviso("Esse relatório não está mais guardado.", true);
+    const r = h.resumo.relatorio;
+    st.finalizado = { ...r, em: new Date(r.em || h.criado_em) };
+    st.tela = "relatorio"; st.relDaLista = true; desenhar(); window.scrollTo(0, 0);
+  }
+  function relatoriosHtml() {
+    const lista = comRelatorio(), dias = Number(cfgAtual().historicoDias) || 0;
+    const prazo = dias ? `Ficam guardados por ${dias === 180 ? "6 meses" : dias + " dias"} e depois são apagados sozinhos (mude em Configurações → Histórico).` : "Ficam guardados até você apagar o histórico (o prazo pode ser mudado em Configurações → Histórico).";
+    return `<section class="cartao">${cab("file-text", "Relatórios salvos")}
+      <p class="nota">${prazo}</p>
+      ${lista.length ? `<div class="linhas">${lista.map((h) => {
+        const r = h.resumo.relatorio, d = new Date(r.em || h.criado_em);
+        const feitos = (r.removidos || []).length + (r.desativados || []).length;
+        const partes = [`${feitos} ${feitos === 1 ? "app tratado" : "apps tratados"}`];
+        if ((r.virusApps || []).length) partes.push(`${r.virusApps.length} com vírus`);
+        if (r.cacheKb > 1024) partes.push(`${mb(r.cacheKb)} de cache`);
+        if ((r.restantes || []).length) partes.push(`${r.restantes.length} ${r.restantes.length === 1 ? "pendente" : "pendentes"}`);
+        return `<div class="linha rel-linha">${ic("file-text", "suave")}<div><b>${esc(r.aparelho || h.aparelho || "Celular")}</b>
+          <small>${d.toLocaleDateString("pt-BR")} · ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · Android ${esc(r.android || h.android || "")}</small>
+          <small>${partes.join(" · ")}</small></div>
+          <button class="mini" data-rel="${esc(h.id)}">${ic("eye")}Abrir</button></div>`;
+      }).join("")}</div>`
+      : `<p class="nota">Nenhum relatório salvo ainda. Eles aparecem aqui depois de “Finalizar e gerar relatório”.</p>`}</section>`;
+  }
+  function ligarRelatorios() {
+    $app.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => abrirRelatorioSalvo(b.dataset.rel)));
+  }
+
   function desenhar() {
     if (!st.user) return;
     const [nav, titulo, sub] = pagina();
@@ -707,10 +741,11 @@
     document.title = `${titulo} · Nêmesis`;
     const topo = `<div class="pag-cab"><div class="so-impressao imp-marca">${logoHtml()}</div><h1>${titulo}</h1><p>${sub}</p></div>`;
     if (st.tela === "config") { $app.innerHTML = topo + configHtml(); ligarConfig(); return; }
+    if (st.tela === "relatorios") { $app.innerHTML = topo + relatoriosHtml(); ligarRelatorios(); return; }
     if (st.tela === "relatorio" && st.finalizado) {
       $app.innerHTML = topo + relatorioHtml();
       document.getElementById("btnImprimir").onclick = () => window.print();
-      document.getElementById("btnVoltarRel").onclick = () => { st.tela = "inicio"; desenhar(); window.scrollTo(0, 0); };
+      document.getElementById("btnVoltarRel").onclick = () => { st.tela = st.relDaLista ? "relatorios" : "inicio"; desenhar(); window.scrollTo(0, 0); };
       return;
     }
     const semUsb = !(window.LimpaADB && window.LimpaADB.suportado);
@@ -779,7 +814,8 @@
     on("btnFinalizar", () => { st.tela = "finalizar"; desenhar(); document.getElementById("cardFinalizar")?.scrollIntoView({ behavior: "smooth", block: "center" }); });
     on("btnCancelarFin", () => { st.tela = "inicio"; desenhar(); });
     on("btnConfirmarFin", finalizar);
-    on("btnVerRelatorio", () => { st.tela = "relatorio"; desenhar(); window.scrollTo(0, 0); });
+    on("btnVerRelatorio", () => { st.tela = "relatorio"; st.relDaLista = false; desenhar(); window.scrollTo(0, 0); });
+    $app.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => abrirRelatorioSalvo(b.dataset.rel)));
     $app.querySelectorAll("[data-arq]").forEach((cx) => (cx.onchange = () => { cx.checked ? st.arquivos.marcados.add(cx.dataset.arq) : st.arquivos.marcados.delete(cx.dataset.arq); desenhar(); }));
     on("btnFecharRes", () => { st.resultado = null; desenhar(); });
     on("btnFecharFlagra", () => { st.flagra = null; desenhar(); });
@@ -981,7 +1017,7 @@
       const d = new Date(h.criado_em);
       return `<div class="linha">${ic("smartphone", "suave")}<div><b>${esc((h.aparelho || "Celular").replace(/^./, (c) => c.toUpperCase()))}</b>
         <small>${d.toLocaleDateString("pt-BR")} · ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · Android ${esc(h.android || "")}</small>
-        <small>${partes.filter(Boolean).join(" · ")}</small></div></div>`;
+        <small>${partes.filter(Boolean).join(" · ")}</small></div>${r.relatorio ? `<button class="mini" data-rel="${esc(h.id)}">${ic("file-text")}Relatório</button>` : ""}</div>`;
     }).join("")}</div>`;
   }
   function desenharHistorico() { const el = document.getElementById("historico"); if (el) el.innerHTML = historicoHtml(); }

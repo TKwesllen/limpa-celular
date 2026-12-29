@@ -209,6 +209,8 @@ html.claro .barra { background: #E5E9F2; }
 .linha small { display: block; color: var(--suave); font-size: 12.5px; margin-top: 3px; }
 .linha .link { font-size: 12.5px; font-weight: 500; color: var(--suave); }
 .linhas + .caixa-info { margin-top: 10px; }
+.linha > div { flex: 1; min-width: 0; }
+.linha > .mini { align-self: center; flex: none; }
 
 /* ---------- aplicativos ---------- */
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; margin-bottom: 11px; }
