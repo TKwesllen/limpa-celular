@@ -25,7 +25,7 @@
   const st = {
     user: null, cel: null, info: null, armaz: null, apps: [], filtro: "suspeitos", marcados: new Set(),
     confiaveis: new Set(), historico: [], varreduraId: null, acoes: [], ocupado: false, progresso: null, homes: new Set(),
-    acessRaw: "", desativados: new Set(), flagra: null,
+    acessRaw: "", desativados: new Set(), flagra: null, abertos: new Set(),
   };
 
   // ---------------- login (mesma conta dos outros apps) ----------------
@@ -318,6 +318,8 @@
     $app.querySelectorAll("[data-marcar]").forEach((cx) => (cx.onchange = () => { cx.checked ? st.marcados.add(cx.dataset.marcar) : st.marcados.delete(cx.dataset.marcar); atualizarBarra(); }));
     $app.querySelectorAll("[data-confio]").forEach((b) => (b.onclick = () => alternarConfio(b.dataset.confio)));
     $app.querySelectorAll("[data-reativar]").forEach((b) => (b.onclick = () => reativar(b.dataset.reativar)));
+    $app.querySelectorAll("[data-detalhes]").forEach((b) => (b.onclick = () => { const p = b.dataset.detalhes; st.abertos.has(p) ? st.abertos.delete(p) : st.abertos.add(p); desenhar(); }));
+    $app.querySelectorAll("[data-abrir-info]").forEach((b) => (b.onclick = () => abrirInfoNoCelular(b.dataset.abrirInfo)));
     $app.querySelectorAll("[data-ir]").forEach((b) => (b.onclick = () => { st.filtro = "todos"; desenhar(); document.querySelector(`[data-app="${b.dataset.ir}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }));
     on("btnMarcarTodos", () => { visiveis().forEach((a) => st.marcados.add(a.pacote)); desenhar(); });
     on("btnDesmarcar", () => { st.marcados.clear(); desenhar(); });
@@ -365,12 +367,49 @@
         <div class="app-nome"><b>${esc(a.nome)}</b><span class="nivel ${cls}">${rot}</span>${a.desativado ? `<span class="nivel info">Desativado</span>` : ""}</div>
         <small class="pacote">${esc(a.pacote)}${a.loja ? ` · ${esc(a.loja)}` : ""}${a.instalado ? ` · instalado em ${dataBR(a.instalado)}` : ""}</small>
         ${a.motivos.length ? `<ul class="motivos">${a.motivos.map((m) => `<li class="${m.nivel}">${esc(m.t)}</li>`).join("")}</ul>` : ""}
+        ${st.abertos.has(a.pacote) ? detalhesHtml(a) : ""}
       </div>
       <div class="app-acoes">
         <button class="mini ${st.confiaveis.has(a.pacote) ? "ativo" : ""}" data-confio="${esc(a.pacote)}" title="Marcar como confiável">${ic("thumbs-up")}${st.confiaveis.has(a.pacote) ? "Confiável" : "Confio"}</button>
+        <button class="mini ${st.abertos.has(a.pacote) ? "ativo" : ""}" data-detalhes="${esc(a.pacote)}">${ic("info")}Detalhes</button>
         ${a.desativado ? `<button class="mini" data-reativar="${esc(a.pacote)}">${ic("rotate-ccw")}Reativar</button>` : ""}
       </div></div>`;
   }
+  const NOMES_PERM = {
+    RECEIVE_BOOT_COMPLETED: "Ligar sozinho quando o celular inicia", SYSTEM_ALERT_WINDOW: "Aparecer por cima de outros apps", REQUEST_INSTALL_PACKAGES: "Instalar outros apps",
+    QUERY_ALL_PACKAGES: "Ver todos os apps instalados", READ_SMS: "Ler SMS", RECEIVE_SMS: "Receber SMS", SEND_SMS: "Enviar SMS", READ_CONTACTS: "Ler contatos",
+    CAMERA: "Câmera", RECORD_AUDIO: "Microfone", ACCESS_FINE_LOCATION: "Localização exata", ACCESS_BACKGROUND_LOCATION: "Localização em segundo plano",
+    READ_CALL_LOG: "Ler histórico de ligações", CALL_PHONE: "Fazer ligações", POST_NOTIFICATIONS: "Mostrar notificações", INTERNET: "Internet",
+    READ_EXTERNAL_STORAGE: "Ler arquivos", WRITE_EXTERNAL_STORAGE: "Gravar arquivos", READ_MEDIA_IMAGES: "Ver fotos", READ_PHONE_STATE: "Ver dados do telefone",
+    FOREGROUND_SERVICE: "Rodar em segundo plano", WAKE_LOCK: "Manter o celular acordado", USE_FULL_SCREEN_INTENT: "Abrir em tela cheia",
+    BIND_ACCESSIBILITY_SERVICE: "Acessibilidade", BIND_DEVICE_ADMIN: "Administrador do dispositivo", PACKAGE_USAGE_STATS: "Ver uso dos apps",
+  };
+  function detalhesHtml(a) {
+    const perms = (a.perms || []).map((x) => x.replace(/^.*permission\./, "")).sort();
+    const importantes = perms.filter((x) => NOMES_PERM[x]), outras = perms.filter((x) => !NOMES_PERM[x]);
+    return `<div class="detalhes">
+      <dl>
+        <dt>Pacote</dt><dd>${esc(a.pacote)}</dd>
+        ${a.versao ? `<dt>Versão</dt><dd>${esc(a.versao)}</dd>` : ""}
+        <dt>Origem</dt><dd>${esc(a.loja || "Fora da loja")}${a.instalador ? ` <small>(${esc(a.instalador)})</small>` : ""}</dd>
+        ${a.instalado ? `<dt>Instalado em</dt><dd>${dataBR(a.instalado)}${a.deFabrica ? " <small>(data padrão de app de fábrica — não é a data real)</small>" : ""}</dd>` : ""}
+        ${a.atualizado ? `<dt>Última atualização</dt><dd>${dataBR(a.atualizado)}</dd>` : ""}
+        ${a.apk ? `<dt>Arquivo</dt><dd><small>${esc(a.apk)}</small></dd>` : ""}
+      </dl>
+      ${importantes.length ? `<p class="det-tit">O que ele pode fazer</p><ul class="perms">${importantes.map((x) => `<li>${esc(NOMES_PERM[x])}</li>`).join("")}</ul>` : ""}
+      ${outras.length ? `<details class="det-mais"><summary>Outras ${outras.length} permissões</summary><p>${outras.map(esc).join(", ")}</p></details>` : ""}
+      <div class="det-acoes">
+        <button class="mini" data-abrir-info="${esc(a.pacote)}">${ic("smartphone")}Abrir no celular</button>
+        <a class="mini" href="https://play.google.com/store/apps/details?id=${encodeURIComponent(a.pacote)}" target="_blank" rel="noopener noreferrer">${ic("search")}Ver na Play Store</a>
+        <a class="mini" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.pacote + '"')}" target="_blank" rel="noopener noreferrer">${ic("search")}Pesquisar no Google</a>
+      </div></div>`;
+  }
+  async function abrirInfoNoCelular(p) {
+    if (!PACOTE_OK.test(p)) return;
+    await sh(`am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:${p}`);
+    aviso("Abri a tela de informações do app no celular");
+  }
+
   function resultadoHtml() {
     const r = st.resultado, verbo = r.tipo === "remover" ? "removidos" : "desativados";
     return `<section class="cartao resultado">

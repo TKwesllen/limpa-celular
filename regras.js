@@ -144,9 +144,11 @@
     const p = app.pacote, pl = p.toLowerCase();
     const motivos = [];
     const add = (t, nivel) => motivos.push({ t, nivel });
-    const loja = LOJAS[app.instalador];
-    const foraDaLoja = !loja;
     const info = (ctx.dumps && ctx.dumps[p]) || { perms: new Set() };
+    // App que veio instalado de fábrica: sem instalador e com a data padrão das imagens de fábrica (2008/2009)
+    const deFabrica = !app.instalador && /^(19|200)\d|^2009/.test(info.instalado || "");
+    const loja = LOJAS[app.instalador] || (deFabrica ? "Veio de fábrica" : "");
+    const foraDaLoja = !loja;
     const perms = [...(info.perms || [])].join(" ");
     const tem = (re) => re.test(perms);
     const oculto = ctx.comIcone && ctx.comIcone.size > 0 && !ctx.comIcone.has(p);
@@ -160,7 +162,7 @@
     const empresa = !foraDaLoja && EMPRESAS.test(pl);
     let categoria = null;
     for (const c of CATEGORIAS) if (c.re.test(pl) && (c.forte || foraDaLoja)) { categoria = c; break; }
-    const base = { categoria: categoria && categoria.k, loja: loja || "", foraDaLoja, oculto, admin, acess, sobrepoe, instalado: info.instalado || "", versao: info.versao || "", empresa };
+    const base = { categoria: categoria && categoria.k, loja: loja || "", deFabrica, atualizado: info.atualizado || "", perms: [...(info.perms || [])], foraDaLoja, oculto, admin, acess, sobrepoe, instalado: info.instalado || "", versao: info.versao || "", empresa };
     if (ctx.confiaveis && ctx.confiaveis.has(p)) return { ...base, nivel: "confiavel", motivos: [], preMarcar: false };
     if (empresa) return { ...base, nivel: "ok", motivos: [], preMarcar: false };
 
