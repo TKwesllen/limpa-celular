@@ -28,3 +28,16 @@ create policy dono on public.limpeza_confiaveis for all to authenticated
   using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
 select relname, relrowsecurity from pg_class where relname in ('limpeza_varreduras', 'limpeza_confiaveis');
+-- Limpa Celular: configurações do usuário (uma linha por pessoa)
+create table if not exists public.limpeza_config (
+  user_id       uuid primary key default auth.uid() references auth.users on delete cascade,
+  config        jsonb not null default '{}'::jsonb check (length(config::text) <= 20000),
+  atualizado_em timestamptz not null default now()
+);
+alter table public.limpeza_config enable row level security;
+revoke all on public.limpeza_config from anon;
+grant select, insert, update, delete on public.limpeza_config to authenticated;
+drop policy if exists dono on public.limpeza_config;
+create policy dono on public.limpeza_config for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+select relrowsecurity from pg_class where relname = 'limpeza_config';

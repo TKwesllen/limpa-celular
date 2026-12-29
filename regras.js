@@ -164,9 +164,13 @@
     const instala = ctx.instalarApps && ctx.instalarApps.has(p);
     const smsPadrao = ctx.smsPadrao === p;
     const boot = tem(PERM.BOOT);
-    const empresa = !foraDaLoja && EMPRESAS.test(pl);
+    const cfg = ctx.config || {};
+    const rigor = cfg.rigor || "equilibrado";
+    const catLigada = (k) => !cfg.categorias || cfg.categorias[k] !== false;
+    const extra = (cfg.extras || []).some((x) => x && (pl === x.toLowerCase() || pl.startsWith(x.toLowerCase().replace(/\.$/, "") + ".")));
+    const empresa = extra || (!foraDaLoja && EMPRESAS.test(pl));
     let categoria = null;
-    for (const c of CATEGORIAS) if (c.re.test(pl) && (c.forte || foraDaLoja)) { categoria = c; break; }
+    for (const c of CATEGORIAS) if (c.re.test(pl) && (c.forte || foraDaLoja || rigor === "rigoroso") && catLigada(c.k)) { categoria = c; break; }
     const base = { categoria: categoria && categoria.k, loja: loja || "", deFabrica, atualizado: info.atualizado || "", perms: [...(info.perms || [])], foraDaLoja, oculto, admin, acess, sobrepoe, instalado: info.instalado || "", versao: info.versao || "", empresa };
     if (ctx.confiaveis && ctx.confiaveis.has(p)) return { ...base, nivel: "confiavel", motivos: [], preMarcar: false };
     if (empresa) return { ...base, nivel: "ok", motivos: [], preMarcar: false };
@@ -175,6 +179,13 @@
       // Veio da loja oficial: só os tipos clássicos de adware são suspeitos; os acessos especiais só reforçam
       if (!categoria) {
         if (oculto && sobrepoe && boot) add("Escondido, abre por cima das telas e liga sozinho (padrão de app de propaganda)", "alto");
+        else if (rigor === "rigoroso" && (acess || admin || (oculto && sobrepoe) || (sobrepoe && boot))) {
+          if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", "medio");
+          if (admin) add("É administrador do dispositivo (difícil de remover)", "medio");
+          if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "medio");
+          if (oculto) add("Ícone escondido (não aparece na tela de apps)", "medio");
+          if (boot) add("Liga sozinho quando o celular inicia", "medio");
+        }
         else return { ...base, nivel: "ok", motivos: [], preMarcar: false };
       } else {
         add(categoria.nome + " — tipo de app que mais mostra propaganda fora do app", "medio");
@@ -215,7 +226,9 @@
     if (nivel === "alto" && FABRICANTE.test(pl) && !motivos.some((m) => /^Se passa por/.test(m.t))) nivel = "medio";
     // fora da loja sem nenhum outro sinal: só informa (muita gente instala APK de propósito)
     if (foraDaLoja && nivel === "medio" && motivos.filter((m) => !/^Instalado (fora da loja|nos últimos)/.test(m.t)).length === 0) nivel = "info";
-    const preMarcar = nivel === "alto" || (nivel === "medio" && !!categoria);
+    // "Só perigosos": o que seria só suspeito não entra na lista
+    if (rigor === "perigosos" && nivel === "medio") nivel = "info";
+    const preMarcar = nivel === "alto" || (nivel === "medio" && (!!categoria || (rigor === "rigoroso" && foraDaLoja)));
     return { ...base, nivel, motivos, preMarcar };
   }
 
