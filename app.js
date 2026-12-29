@@ -96,7 +96,8 @@
     document.getElementById("btnConfigMob").innerHTML = ic("settings");
     document.getElementById("btnTema").onclick = () => salvarConfig({ tema: cfgAtual().tema === "claro" ? "escuro" : "claro" }, true);
     document.getElementById("btnSair").onclick = sair;
-    document.getElementById("btnConfigMob").onclick = () => navegar("config");
+    document.getElementById("btnConfigMob").onclick = () => navegar(st.tela === "config" ? "inicio" : "config");
+    document.getElementById("marcaTopo").onclick = () => navegar("inicio");
     document.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => navegar(b.dataset.nav)));
   }
   function navegar(k) {
@@ -735,13 +736,22 @@
     $app.querySelectorAll("[data-rel]").forEach((b) => (b.onclick = () => abrirRelatorioSalvo(b.dataset.rel)));
   }
 
+  function voltarMob() {
+    if (st.tela === "relatorio" && st.relDaLista) st.tela = "relatorios"; else st.tela = "inicio";
+    desenhar(); window.scrollTo(0, 0);
+  }
   function desenhar() {
     if (!st.user) return;
+    desenharTela();
+    const v = document.getElementById("btnVoltarMob"); if (v) v.onclick = voltarMob;
+  }
+  function desenharTela() {
     const [nav, titulo, sub] = pagina();
     document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("ativo", b.dataset.nav === nav));
     document.getElementById("migalha").innerHTML = `<span>Nêmesis</span><i>/</i><span>${titulo}</span>`;
     document.title = `${titulo} · Nêmesis`;
-    const topo = `<div class="pag-cab"><div class="so-impressao imp-marca">${logoHtml()}</div><h1>${titulo}</h1><p>${sub}</p></div>`;
+    const podeVoltar = ["config", "relatorios", "relatorio"].includes(st.tela);
+    const topo = `<div class="pag-cab">${podeVoltar ? `<button type="button" class="voltar-mob nao-imprimir" id="btnVoltarMob">${ic("chevron-left")}Voltar</button>` : ""}<div class="so-impressao imp-marca">${logoHtml()}</div><h1>${titulo}</h1><p>${sub}</p></div>`;
     if (st.tela === "config") { $app.innerHTML = topo + `<div class="usuario usuario-mob so-mob-bloco">${document.getElementById("usuario").innerHTML}</div>` + configHtml(); ligarConfig(); return; }
     if (st.tela === "relatorios") { $app.innerHTML = topo + relatoriosHtml(); ligarRelatorios(); return; }
     if (st.tela === "relatorio" && st.finalizado) {
