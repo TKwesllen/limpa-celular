@@ -1,4 +1,4 @@
-/* Limpa Celular — varre, mostra os suspeitos e limpa um Android ligado por cabo USB (ADB pelo navegador) */
+/* Nêmesis — varre, mostra os suspeitos e limpa um Android ligado por cabo USB (ADB pelo navegador) */
 (function () {
   "use strict";
   const cfg = window.APP_CONFIG || {};
@@ -16,11 +16,12 @@
   let avisoT;
   function aviso(msg, ruim) {
     const el = document.getElementById("aviso");
-    el.textContent = msg; el.className = "aviso" + (ruim ? " ruim" : ""); el.hidden = false;
+    el.innerHTML = `${ic(ruim ? "triangle-alert" : "check")}<span>${esc(msg)}</span>`;
+    el.className = "aviso" + (ruim ? " ruim" : ""); el.hidden = false;
     clearTimeout(avisoT); avisoT = setTimeout(() => (el.hidden = true), ruim ? 6000 : 2600);
   }
   function checar({ error }, oque) { if (error) { console.error(error); aviso(`Erro ao ${oque}: ${error.message}`, true); throw error; } }
-  document.getElementById("logo").innerHTML = ic("shield-check");
+  const LOGO_SVG = `<svg viewBox="0 0 32 34" aria-hidden="true"><defs><linearGradient id="lgN" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b4a6ff"/><stop offset="1" stop-color="#6b55ec"/></linearGradient></defs><path d="M16 1.5 29.5 7v11.2c0 7.6-5.6 12.4-13.5 14.3C8.1 30.6 2.5 25.8 2.5 18.2V7z" fill="url(#lgN)"/><path d="M16 1.5 29.5 7v11.2c0 7.6-5.6 12.4-13.5 14.3z" fill="#000" opacity=".12"/><path d="M10.2 25V9.4h3.1l5.6 9.6V9.4h2.9V25h-3l-5.7-9.7V25z" fill="#fff"/></svg>`;
 
   const st = {
     user: null, cel: null, info: null, armaz: null, apps: [], filtro: "suspeitos", marcados: new Set(),
@@ -42,14 +43,15 @@
     st.cfg = { ...CFG_PADRAO, ...c, categorias: { ...CFG_PADRAO.categorias, ...(c.categorias || {}) }, extras: Array.isArray(c.extras) ? c.extras : [] };
     aplicarTema();
   }
-  async function salvarConfig(muda) {
+  async function salvarConfig(muda, redesenhar) {
     st.cfg = { ...cfgAtual(), ...muda };
     aplicarTema();
     try { localStorage.setItem("limpa_tema", st.cfg.tema); } catch (e) { /* sem armazenamento */ }
     try { checar(await sb.from("limpeza_config").upsert({ user_id: st.user.id, config: st.cfg, atualizado_em: new Date().toISOString() }, { onConflict: "user_id" }), "salvar as configurações"); aviso("Configuração salva"); }
     catch (e) { /* aviso já mostrado */ }
     // reavalia a lista com as regras novas
-    if (st.ctx && st.apps.length) reavaliar();
+    if (st.ctx && st.apps.length && ["rigor", "categorias", "extras"].some((k) => k in muda)) reavaliar();
+    if (redesenhar) desenhar();
   }
   function reavaliar() {
     st.ctx.config = cfgAtual(); st.ctx.confiaveis = st.confiaveis;
@@ -66,31 +68,98 @@
     const { data } = await sb.auth.getSession();
     st.user = data.session ? data.session.user : null;
     if (!st.user) return telaLogin();
-    document.getElementById("btnSair").hidden = false;
-    document.getElementById("btnSair").innerHTML = ic("log-out");
-    const bc = document.getElementById("btnConfig"); bc.hidden = false; bc.innerHTML = ic("settings");
-    bc.onclick = () => { st.tela = st.tela === "config" ? "inicio" : "config"; desenhar(); window.scrollTo(0, 0); };
+    document.body.classList.remove("deslogado");
     await Promise.all([carregarConfiaveis(), carregarConfig().catch(() => { st.cfg = { ...CFG_PADRAO }; })]);
     await limparHistoricoAntigo();
     await carregarHistorico();
     desenhar();
   }
-  document.getElementById("btnSair").onclick = async () => {
+  async function sair() {
     if (st.cel) await desconectar();
     await sb.auth.signOut(); location.reload();
-  };
+  }
+  // ---------------- moldura: menu lateral, topo e navegação ----------------
+  let logoN = 0;
+  const logoHtml = () => `<span class="logo">${LOGO_SVG.replace(/lgN/g, "lgN" + ++logoN)}</span><b class="logo-nome">NÊMESIS</b>`;
+  const orbitaHtml = (tam) => `<div class="orbita ${tam}"><i class="anel a1"></i><i class="anel a2"></i><i class="anel a3"></i><i class="ponto p1"></i><i class="ponto p2"></i><i class="ponto p3"></i><span class="orbita-selo">${ic("shield-check")}</span></div>`;
+  function montarMoldura() {
+    document.getElementById("marcaLateral").innerHTML = logoHtml();
+    document.getElementById("marcaTopo").innerHTML = logoHtml();
+    document.getElementById("menu").innerHTML = [
+      ["inicio", "house", "Visão geral"], ["varredura", "scan-line", "Varredura"], ["relatorios", "file-text", "Relatórios"],
+      ["config", "sun", "Configurações"], ["sair", "log-out", "Sair"],
+    ].map(([k, i, t]) => `<button class="menu-item" data-nav="${k}">${ic(i)}<span>${t}</span></button>`).join("");
+    document.getElementById("btnTema").innerHTML = ic("sun");
+    document.getElementById("btnSair").innerHTML = ic("log-out");
+    document.getElementById("btnConfigMob").innerHTML = ic("settings");
+    document.getElementById("btnTema").onclick = () => salvarConfig({ tema: cfgAtual().tema === "claro" ? "escuro" : "claro" }, true);
+    document.getElementById("btnSair").onclick = sair;
+    document.getElementById("btnConfigMob").onclick = () => navegar("config");
+    document.querySelectorAll("[data-nav]").forEach((b) => (b.onclick = () => navegar(b.dataset.nav)));
+  }
+  function navegar(k) {
+    if (k === "sair") return sair();
+    if (k === "config") { st.tela = "config"; }
+    else if (k === "relatorios") {
+      if (!st.finalizado) return aviso("O relatório aparece depois de “Finalizar e gerar relatório”.");
+      st.tela = "relatorio";
+    } else if (k === "varredura") {
+      st.tela = "inicio";
+      if (!st.cel) { desenhar(); return aviso("Conecte um celular para fazer a varredura."); }
+      if (!st.apps.length) { desenhar(); return varrer(); }
+      st.foco = "varredura"; desenhar();
+      document.getElementById("cardApps")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    } else { st.tela = "inicio"; st.foco = null; }
+    desenhar(); window.scrollTo(0, 0);
+  }
+  function pagina() {
+    if (st.tela === "config") return ["config", "Configurações", "Personalize a forma como o Nêmesis analisa e protege o dispositivo."];
+    if (st.tela === "relatorio" && st.finalizado) return ["relatorios", "Relatório de limpeza", "Confira os resultados desta sessão."];
+    if (!st.cel) return ["inicio", "Visão geral", "Conecte um dispositivo para começar a análise de segurança."];
+    if (st.tela === "finalizar") return ["varredura", "Finalizar limpeza", "Revise os itens pendentes antes de concluir."];
+    const f = {
+      flagra: ["Pegar no flagra", "Identifique qual aplicativo estava aberto no momento."],
+      cache: ["Limpeza de cache", "Acompanhe o espaço recuperado e os itens em análise."],
+      base: ["Base de vírus e APKs", "Verifique ameaças conhecidas e arquivos de instalação."],
+      detalhes: ["Detalhes do aplicativo", "Entenda os sinais de risco e as permissões do aplicativo."],
+    }[st.foco];
+    if (f) return ["varredura", ...f];
+    if (st.apps.length) return ["varredura", "Resultado da varredura", "Revise os aplicativos sinalizados antes de tomar uma ação."];
+    return ["inicio", "Dispositivo conectado", "Gerencie a segurança e o armazenamento do seu celular."];
+  }
+  const cab = (icone, titulo, extra = "") => `<div class="cab"><span class="ico-caixa">${ic(icone)}</span><h2>${titulo}</h2>${extra}</div>`;
+  const caixa = (tipo, icone, titulo, sub = "", extra = "") => `<div class="caixa-info ci-${tipo}">${ic(icone)}<div><b>${titulo}</b>${sub ? `<small>${sub}</small>` : ""}${extra}</div></div>`;
+  const nomeAparelho = () => st.info ? `${(st.info.fabricante || "").replace(/^./, (c) => c.toUpperCase())} ${st.info.modelo}`.trim() : "Celular";
   function telaLogin() {
-    $app.innerHTML = `<section class="cartao login">
-      <span class="selo-grande">${ic("shield-check")}</span>
-      <h1>Limpa Celular</h1><p class="suave">Entre com a mesma conta dos seus outros apps.</p>
-      <form id="formLogin">
-        <label class="campo">${ic("mail")}<input name="email" type="email" autocomplete="username" placeholder="E-mail" required></label>
-        <label class="campo">${ic("lock")}<input name="senha" type="password" autocomplete="current-password" placeholder="Senha" required></label>
-        <button class="btn primario largo" type="submit">Entrar</button>
-      </form></section>`;
+    document.body.classList.add("deslogado");
+    $app.innerHTML = `<div class="login">
+      <section class="login-arte">
+        <div class="login-marca">${logoHtml()}</div>
+        ${orbitaHtml("grande")}
+        <div class="login-frase"><h1>Segurança digital <br class="so-pc">sob seu controle.</h1>
+          <p><span class="so-pc">Identifique riscos, revise aplicativos e gerencie o espaço do seu celular.</span><span class="so-mob">Identifique riscos e gerencie seu dispositivo.</span></p></div>
+      </section>
+      <section class="login-lado"><div class="login-caixa">
+        <div class="login-marca2 so-pc">${logoHtml()}</div>
+        <h2>Bem-vindo ao Nêmesis.</h2><p class="suave">Entre com a mesma conta dos seus outros apps.</p>
+        <form id="formLogin">
+          <label class="rotulo" for="lgEmail">E-mail</label>
+          <div class="campo">${ic("mail")}<input id="lgEmail" name="email" type="email" autocomplete="username" placeholder="Seu e-mail" required></div>
+          <label class="rotulo" for="lgSenha">Senha</label>
+          <div class="campo">${ic("lock")}<input id="lgSenha" name="senha" type="password" autocomplete="current-password" placeholder="Sua senha" required>
+            <button type="button" class="olho" id="btnOlho" aria-label="Mostrar senha">${ic("eye")}</button></div>
+          <button class="btn primario largo alto" type="submit">${ic("arrow-right")}Entrar</button>
+        </form>
+        <p class="login-nota">${ic("lock")}Acesso à sua conta</p>
+      </div></section></div>`;
+    document.getElementById("btnOlho").onclick = () => {
+      const i = document.getElementById("lgSenha"), ver = i.type === "password";
+      i.type = ver ? "text" : "password"; document.getElementById("btnOlho").innerHTML = ic(ver ? "eye-off" : "eye");
+    };
     document.getElementById("formLogin").onsubmit = async (e) => {
       e.preventDefault();
-      const f = e.target, btn = f.querySelector("button"); btn.disabled = true;
+      const f = e.target, btn = f.querySelector("button[type=submit]"); btn.disabled = true;
       const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.senha.value });
       if (error) { btn.disabled = false; return aviso("E-mail ou senha incorretos", true); }
       iniciar();
@@ -177,7 +246,7 @@
       st.apps = lista.map((a) => ({ ...a, nome: R.nomeAmigavel(a.pacote), desativado: st.desativados.has(a.pacote), ...R.avaliar(a, ctx) }))
         .sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
       st.marcados = new Set(st.apps.filter((a) => a.preMarcar).map((a) => a.pacote));
-      st.filtro = "suspeitos"; st.baseConsultada = null;
+      st.filtro = "suspeitos"; st.baseConsultada = null; st.foco = null; st.ultimoCache = null;
       if (st.inicio && st.inicio.totalApps === null) { st.inicio.totalApps = st.apps.length; st.inicio.suspeitos = suspeitos().length; }
       await salvarVarredura();
       aviso(`Varredura concluída: ${st.apps.length} apps instalados`);
@@ -217,18 +286,18 @@
     const su = suTxt.split(/\r?\n/).map((x) => x.trim()).filter((x) => x.startsWith("/"));
     const magisk = (magTxt || "").split(/\r?\n/).map((x) => x.replace("package:", "").trim()).filter(Boolean);
     const itens = [];
-    const add = (ok, t, d) => itens.push({ ok, t, d });
-    if (su.length || magisk.length) add(false, "Celular com root (acesso total ao sistema)", `Encontrado: ${[...su, ...magisk].join(", ")}. Se não foi você que fez, é sinal grave: um vírus pode ter se instalado no sistema. A saída mais segura é restaurar de fábrica.`);
+    const add = (ok, t, d, grave) => itens.push({ ok, t, d, grave });
+    if (su.length || magisk.length) add(false, "Celular com root (acesso total ao sistema)", `Encontrado: ${[...su, ...magisk].join(", ")}. Se não foi você que fez, é sinal grave: um vírus pode ter se instalado no sistema. A saída mais segura é restaurar de fábrica.`, true);
     else add(true, "Sem root", "Não há sinais de acesso total ao sistema.");
     const modificado = /test-keys/.test(tags || "") || /userdebug|eng/.test(tipo || "") || debug === "1";
-    if (modificado) add(false, "Sistema não oficial ou modificado", `Assinatura do sistema: ${tags || "?"}, tipo: ${tipo || "?"}. Em aparelho genérico ou de procedência duvidosa, o sistema pode já vir com vírus de fábrica.`);
-    else add(true, "Sistema oficial do fabricante", "O sistema está assinado pelo fabricante.");
+    if (modificado) add(false, "Sistema não oficial ou modificado", `Assinatura do sistema: ${tags || "?"}, tipo: ${tipo || "?"}. Em aparelho genérico ou de procedência duvidosa, o sistema pode já vir com vírus de fábrica.`, true);
+    else add(true, "Sistema oficial do fabricante", "Assinatura do fabricante verificada.");
     if (boot === "orange" || travado === "0") add(false, "Bootloader desbloqueado", "Permite trocar o sistema. Se você não desbloqueou, procure a assistência ou restaure o sistema oficial.");
     else if (boot === "red" || boot === "yellow") add(false, "Verificação do sistema com alerta", `Estado da verificação de inicialização: ${boot}.`);
-    else if (boot === "green") add(true, "Inicialização verificada", "O celular confere o sistema toda vez que liga.");
+    else if (boot === "green") add(true, "Inicialização verificada", "O celular verifica o sistema ao iniciar.");
     if (patch && /^\d{4}-\d{2}/.test(patch)) {
       const meses = Math.floor((Date.now() - Date.parse(patch.slice(0, 7) + "-01")) / (30.4 * 864e5));
-      if (meses > 12) add(false, `Atualização de segurança antiga (${patch.slice(0, 7).split("-").reverse().join("/")})`, `Faz ${meses} meses sem correções de segurança: arquivos "armadilha" (PDF, imagem, vídeo) podem explorar falhas antigas. Veja em Configurações → Atualização de software.`);
+      if (meses > 12) add(false, `Atualização de segurança antiga (${patch.slice(0, 7).split("-").reverse().join("/")})`, `Há ${meses} meses sem correções. Veja Configurações → Atualização de software.`);
       else add(true, `Atualização de segurança em dia (${patch.slice(0, 7).split("-").reverse().join("/")})`, "");
     }
     st.sistema = itens;
@@ -236,12 +305,12 @@
   function sistemaHtml() {
     if (!st.sistema) return "";
     const ruins = st.sistema.filter((x) => !x.ok);
-    return `<section class="cartao sistema ${ruins.length ? "ruim" : ""}">
-      <div class="cab">${ic(ruins.length ? "shield-alert" : "shield-check")}<h2>Sistema do celular: ${ruins.length ? `${ruins.length} ${ruins.length === 1 ? "alerta" : "alertas"}` : "tudo certo"}</h2></div>
-      <ul class="sis">${st.sistema.map((x) => `<li class="${x.ok ? "ok" : "ruim"}">${ic(x.ok ? "circle-check" : "triangle-alert")}<div><b>${esc(x.t)}</b>${x.d ? `<small>${esc(x.d)}</small>` : ""}</div></li>`).join("")}</ul>
+    return `<section class="cartao">
+      ${cab("shield-check", "Integridade do sistema", ruins.length ? `<span class="pilula ambar">${ruins.length} ${ruins.length === 1 ? "alerta" : "alertas"}</span>` : `<span class="pilula verde">Tudo certo</span>`)}
+      <div class="linhas">${st.sistema.filter((x) => x.ok).map((x) => `<div class="linha">${ic("check", "verde")}<div><b>${esc(x.t)}</b>${x.d ? `<small>${esc(x.d)}</small>` : ""}</div></div>`).join("")}</div>
+      ${ruins.map((x) => caixa(x.grave ? "vermelho" : "ambar", "triangle-alert", esc(x.t), esc(x.d))).join("")}
     </section>`;
   }
-
   // ---------------- arquivos APK guardados (Downloads, WhatsApp, Telegram…) ----------------
   const aspas = (t) => "'" + String(t).replace(/'/g, "'\\''") + "'";
   const pastaAmigavel = (f) => {
@@ -280,7 +349,7 @@
         } catch (e) { /* sem base: mostra a lista mesmo assim */ }
       }
       lista.sort((a, b) => (b.virus ? 1 : 0) - (a.virus ? 1 : 0) || b.data - a.data);
-      st.arquivos = { lista, consultou, marcados: new Set(lista.map((a) => a.caminho)) };
+      st.arquivos = { lista, consultou, marcados: new Set(lista.map((a) => a.caminho)) }; st.foco = "base";
       const nv = lista.filter((a) => a.virus).length;
       await registrarAcao({ acao: "arquivos", achados: lista.length, virus: nv });
       aviso(lista.length ? `${lista.length} ${lista.length === 1 ? "arquivo APK encontrado" : "arquivos APK encontrados"}${nv ? ` — ${nv} com vírus!` : ""}` : "Nenhum arquivo APK guardado no celular", !!nv);
@@ -303,26 +372,27 @@
     desenhar();
   }
   const tam = (b) => b > 1048576 ? (b / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+  const caminhoCurto = (c) => { const p = c.split("/"); return p.length > 8 ? [...p.slice(0, 6), "…", p[p.length - 2]].join("/") : c; };
   function arquivosHtml() {
     const A = st.arquivos;
-    const topo = `<div class="cab">${ic("hard-drive")}<h2>Arquivos de instalação (APK) guardados</h2></div>`;
-    if (!A) return `<section class="cartao">${topo}<p class="nota">Golpes costumam chegar como arquivo APK pelo WhatsApp, Telegram ou download (“atualize o app”, “comprovante.apk”). Mesmo sem instalar, o arquivo fica guardado esperando alguém tocar. Procure e apague os que você não reconhece.</p>
-      <button class="btn" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("search")}Procurar arquivos APK</button></section>`;
+    const topo = cab("file-text", "Arquivos de instalação (APK)");
+    if (!A) return `<section class="cartao">${topo}<p class="nota">Procure arquivos APK guardados de downloads ou mensagens. Apague apenas os que não reconhecer.</p>
+      <button class="btn largo" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("scan-line")}Procurar arquivos APK</button></section>`;
     const nv = A.lista.filter((a) => a.virus).length, n = A.marcados.size;
+    if (!A.lista.length) return `<section class="cartao">${topo}${caixa("verde", "circle-check", "Nenhum arquivo APK guardado no celular")}
+      <button class="btn largo" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("rotate-ccw")}Procurar de novo</button></section>`;
     return `<section class="cartao">${topo}
-      ${A.lista.length ? `<p class="nota">${A.lista.length} ${A.lista.length === 1 ? "arquivo encontrado" : "arquivos encontrados"}${A.consultou ? (nv ? ` · <b class="txt-ruim">${nv} com vírus conhecido</b>` : " · nenhum está na base de vírus") : " · não consegui consultar a base de vírus agora"}. Todos já vêm marcados: arquivo APK guardado raramente é útil depois de instalar.</p>
-      <div class="apps">${A.lista.map((a) => `<div class="app ${a.virus ? "alto" : "info"}">
-        <label class="marca-app"><input type="checkbox" data-arq="${esc(a.caminho)}" ${A.marcados.has(a.caminho) ? "checked" : ""} aria-label="Selecionar ${esc(a.nome)}"><i></i></label>
-        <div class="app-txt"><div class="app-nome"><b>${esc(a.nome)}</b>${a.virus ? `<span class="nivel alto">Vírus: ${esc(a.virus.assinatura || "conhecido")}</span>` : ""}</div>
-          <small class="pacote">${esc(a.pasta)} · ${tam(a.tamanho)} · ${a.data.toLocaleDateString("pt-BR")}</small>
-          <small class="pacote">${esc(a.caminho)}</small></div></div>`).join("")}</div>
-      <div class="barra-acao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
-        <button class="btn" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("rotate-ccw")}Procurar de novo</button>
-        <button class="btn perigo" id="btnApagarArq" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Apagar</button></div>`
-      : `<p class="vazio">Nenhum arquivo APK guardado no celular 🎉</p><button class="btn" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("rotate-ccw")}Procurar de novo</button>`}
+      <p class="resumo-arq ${nv ? "vermelho" : ""}">${A.lista.length} ${A.lista.length === 1 ? "arquivo encontrado" : "arquivos encontrados"}${A.consultou ? (nv ? ` · ${nv} com vírus conhecido` : " · nenhum na base de vírus") : " · base de vírus indisponível agora"}</p>
+      <div class="linhas">${A.lista.map((a) => `<label class="linha arq">
+        <span class="chk"><input type="checkbox" data-arq="${esc(a.caminho)}" ${A.marcados.has(a.caminho) ? "checked" : ""} aria-label="Selecionar ${esc(a.nome)}"><i>${ic("check")}</i></span>
+        ${a.virus ? ic("triangle-alert", "vermelho") : ic("file-text", "suave")}
+        <div><b>${esc(a.nome)}${a.virus ? ` &nbsp;·&nbsp; Vírus: ${esc(a.virus.assinatura || "conhecido")}` : ""}</b>
+          <small>${esc(a.pasta)} · ${tam(a.tamanho)} · ${a.data.toLocaleDateString("pt-BR")}</small><small>${esc(caminhoCurto(a.caminho))}</small></div></label>`).join("")}</div>
+      <div class="barra-sel"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b><div class="dir">
+        <button class="btn pequeno" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>Procurar de novo</button>
+        <button class="btn pequeno perigo" id="btnApagarArq" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Apagar</button></div></div>
     </section>`;
   }
-
   async function chaveAparelho() {
     const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("limpa:" + st.cel.serial));
     return [...new Uint8Array(b)].slice(0, 8).map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -386,6 +456,7 @@
       st.armaz = depois;
       const liberado = antes && depois ? Math.max(0, depois.livreKb - antes.livreKb) : 0;
       await registrarAcao({ acao: "cache", liberado_kb: liberado, segundos: seg });
+      st.ultimoCache = { liberado }; st.foco = "cache";
       aviso(liberado > 1024 ? `Cache limpo em ${seg} s: ${mb(liberado)} liberados` : `Cache limpo em ${seg} s (não havia muito acumulado)`);
     } catch (e) { aviso("Não consegui limpar o cache: " + (e.message || e), true); }
     st.ocupado = false; st.progresso = null; desenhar();
@@ -457,7 +528,7 @@
     try {
       const txt = await sh(`dumpsys window 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp"; dumpsys activity activities 2>/dev/null | grep -E "ResumedActivity" | head -3; dumpsys activity recents 2>/dev/null | grep -E "realActivity" | head -6`);
       const pacs = R.lerFoco(txt).filter((p) => !st.homes.has(p) && p !== "com.android.systemui");
-      st.flagra = { em: new Date(), pacs };
+      st.flagra = { em: new Date(), pacs }; st.foco = "flagra";
       desenhar();
       document.getElementById("cardFlagra")?.scrollIntoView({ behavior: "smooth", block: "center" });
     } catch (e) { aviso("Não consegui ler a tela: " + (e.message || e), true); }
@@ -473,7 +544,6 @@
   }
   const progressoHtml = () => st.progresso ? `<div class="progresso">${ic("loader", "gira")}<span>${esc(st.progresso.t)}</span>
       ${st.progresso.p !== undefined ? `<div class="barra"><i data-w="${st.progresso.p}"></i></div>` : ""}</div>` : "";
-
   // ---------------- histórico: limpeza automática ----------------
   async function limparHistoricoAntigo() {
     const d = Number(cfgAtual().historicoDias) || 0;
@@ -507,7 +577,7 @@
     const ac = st.acoes;
     const cache = ac.filter((x) => x.acao === "cache").reduce((t, x) => t + (x.liberado_kb || 0), 0);
     return {
-      em: new Date(), aparelho: `${st.info.fabricante} ${st.info.modelo}`.trim(), android: st.info.android,
+      em: new Date(), aparelho: nomeAparelho(), android: st.info.android,
       livreAntes: st.inicio && st.inicio.livreKb, livreDepois: st.armaz && st.armaz.livreKb, totalKb: st.armaz && st.armaz.totalKb,
       totalApps: st.inicio && st.inicio.totalApps, suspeitos: st.inicio && st.inicio.suspeitos,
       removidos: ac.filter((x) => x.acao === "remover"), desativados: ac.filter((x) => x.acao === "desativar"),
@@ -521,78 +591,90 @@
     };
   }
   function finalizarHtml() {
-    return `<section class="cartao destaque" id="cardFinalizar">
-      <div class="cab">${ic("circle-check")}<h2>Finalizar a limpeza</h2></div>
-      <label class="opcao"><input type="checkbox" id="finDepuracao" checked><span><b>Desligar a Depuração USB</b><small>Por segurança: ninguém mais consegue mexer no celular pelo cabo. Para usar o site de novo, é só religar.</small></span></label>
-      <label class="opcao"><input type="checkbox" id="finReiniciar" checked><span><b>Reiniciar o celular</b><small>Termina de fechar o que foi desativado ou removido.</small></span></label>
-      <div class="linha-botoes"><button class="btn" id="btnCancelarFin">Voltar</button><button class="btn primario" id="btnConfirmarFin">${ic("circle-check")}Finalizar e ver relatório</button></div>
+    return `<section class="cartao" id="cardFinalizar">
+      ${cab("check", "Finalizar a limpeza")}
+      <label class="linha-chave"><div><b>Desligar a Depuração USB</b><small>Desative o acesso pelo cabo por segurança.</small></div><input type="checkbox" class="chave" id="finDepuracao" checked></label>
+      <label class="linha-chave"><div><b>Reiniciar o celular</b><small>Conclui o fechamento dos apps removidos ou desativados.</small></div><input type="checkbox" class="chave" id="finReiniciar" checked></label>
+      <div class="linha-botoes"><button class="btn" id="btnCancelarFin">Voltar</button><button class="btn primario cresce" id="btnConfirmarFin">${ic("check")}Finalizar e ver relatório</button></div>
     </section>`;
   }
   function relatorioHtml() {
     const r = st.finalizado; if (!r) return "";
-    const lib = r.livreAntes && r.livreDepois ? r.livreDepois - r.livreAntes : 0;
-    const li = (arr, f) => arr.length ? `<ul>${arr.map(f).join("")}</ul>` : `<p class="suave">Nenhum.</p>`;
-    return `<section class="cartao relatorio" id="relatorio">
-      <div class="rel-topo"><div><h1>Relatório de limpeza</h1><p class="suave">${esc(r.aparelho)} · Android ${esc(r.android)} · ${r.em.toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" })}</p></div>
-        <span class="logo grande">${ic("shield-check")}</span></div>
-      <div class="resumo">
-        <div class="kpi"><b>${r.removidos.length + r.desativados.length}</b><small>apps removidos/desativados</small></div>
-        <div class="kpi ${r.virusApps.length ? "alto" : ""}"><b>${r.virusApps.length}</b><small>vírus conhecidos</small></div>
-        <div class="kpi"><b>${lib > 1024 ? mb(lib) : "—"}</b><small>espaço liberado</small></div>
-      </div>
-      <h2>Antes e depois</h2>
-      <table class="rel-tab"><tr><th></th><th>Antes</th><th>Depois</th></tr>
-        <tr><td>Espaço livre</td><td>${r.livreAntes ? gb(r.livreAntes) : "—"}</td><td>${r.livreDepois ? gb(r.livreDepois) : "—"}</td></tr>
-        <tr><td>Apps instalados</td><td>${r.totalApps ?? "—"}</td><td>${r.totalApps !== null && r.totalApps !== undefined ? r.totalApps - r.removidos.length : "—"}</td></tr>
-        <tr><td>Apps perigosos/suspeitos</td><td>${r.suspeitos ?? "—"}</td><td>${r.restantes.length}</td></tr></table>
-      <h2>Apps removidos</h2>${li(r.removidos, (x) => `<li><b>${esc(x.nome || x.p)}</b> <small>${esc(x.p)}</small>${x.virus ? ` <span class="txt-ruim">— vírus ${esc(x.virus)}</span>` : ""}</li>`)}
-      <h2>Apps desativados</h2>${li(r.desativados, (x) => `<li><b>${esc(x.nome || x.p)}</b> <small>${esc(x.p)}</small></li>`)}
-      <h2>Base de vírus (MalwareBazaar)</h2>${r.baseConsultada ? (r.virusApps.length ? li(r.virusApps, (x) => `<li><b>${esc(x.nome)}</b> <small>${esc(x.p)}</small> <span class="txt-ruim">${esc(x.v || "")}</span> — ${esc(x.feito)}</li>`) : `<p>Consultada: nenhum vírus conhecido entre os apps.</p>`) : `<p class="suave">Não consultada.</p>`}
-      <h2>Arquivos de instalação (APK) apagados</h2>${li(r.arquivosApagados, (x) => `<li>${esc(x)}</li>`)}
-      <h2>Cache</h2><p>${r.limpouCache ? `Limpo${r.cacheKb > 1024 ? `: ${mb(r.cacheKb)} liberados` : ""}.` : "Não foi limpo."}</p>
-      ${r.sistema.length ? `<h2>Alertas do sistema</h2><ul>${r.sistema.map((t) => `<li class="txt-ruim">${esc(t)}</li>`).join("")}</ul>` : ""}
-      ${r.restantes.length ? `<h2>Apps marcados que continuam no celular</h2>${li(r.restantes, (x) => `<li>${esc(x.nome)} <small>${esc(x.p)}</small></li>`)}` : ""}
-      <p class="nota">Dicas: instale apps só pela loja oficial, não abra arquivos .apk recebidos por mensagem e mantenha o celular atualizado.</p>
-      <div class="linha-botoes nao-imprimir"><button class="btn" id="btnVoltarRel">${ic("rotate-ccw")}Voltar</button><button class="btn primario" id="btnImprimir">${ic("hard-drive")}Imprimir / salvar PDF</button></div>
-    </section>`;
+    const lib = r.livreAntes && r.livreDepois ? Math.max(0, r.livreDepois - r.livreAntes) : 0;
+    const feitos = [...r.removidos.map((x) => ({ ...x, f: "removido" })), ...r.desativados.map((x) => ({ ...x, f: "desativado" }))];
+    const pend = r.restantes;
+    const n = (v) => (v === null || v === undefined ? "—" : v);
+    return `<section class="cartao">
+        ${cab("smartphone", esc(r.aparelho))}
+        <p class="suave sub-cab">Android ${esc(r.android)} · ${r.em.toLocaleString("pt-BR", { dateStyle: "long", timeStyle: "short" }).replace(" às ", ", ")}</p>
+        <div class="kpis">
+          <div class="kpi"><b>${feitos.length}</b><small>Apps removidos/desativados</small></div>
+          <div class="kpi"><b class="${r.virusApps.length ? "vermelho" : ""}">${r.virusApps.length}</b><small>${r.virusApps.length === 1 ? "Vírus conhecido" : "Vírus conhecidos"}</small></div>
+          <div class="kpi"><b class="verde">${lib > 1024 ? mb(lib) : "0 MB"}</b><small>Espaço liberado</small></div>
+        </div>
+      </section>
+      <section class="cartao">
+        ${cab("scan-line", "Antes e depois")}
+        <table class="tabela"><thead><tr><th>Indicador</th><th>Antes</th><th>Depois</th></tr></thead><tbody>
+          <tr><td>Espaço livre</td><td>${r.livreAntes ? gb(r.livreAntes) : "—"}</td><td class="verde">${r.livreDepois ? gb(r.livreDepois) : "—"}</td></tr>
+          <tr><td>Apps instalados</td><td>${n(r.totalApps)}</td><td class="verde">${r.totalApps !== null && r.totalApps !== undefined ? r.totalApps - r.removidos.length : "—"}</td></tr>
+          <tr><td>Apps perigosos / suspeitos</td><td>${n(r.suspeitos)}</td><td class="verde">${pend.length}</td></tr>
+        </tbody></table>
+      </section>
+      <section class="cartao">
+        ${cab("check", "Ações realizadas")}
+        <div class="linhas">${feitos.map((x) => `<div class="linha">${ic("check", "verde")}<div><b>${esc(x.nome || x.p)}</b><small>${esc(x.p)}${x.virus ? ` · vírus ${esc(x.virus)}` : ""} · ${x.f}</small></div></div>`).join("")}</div>
+        <p class="resumo-linhas">${!r.removidos.length ? "Apps removidos: nenhum.<br>" : ""}${!r.desativados.length ? "Apps desativados: nenhum.<br>" : ""}
+          Arquivos de instalação (APK) apagados: ${r.arquivosApagados.length ? esc(r.arquivosApagados.join(", ")) : "nenhum"}.<br>
+          Base de vírus: ${r.baseConsultada ? (r.virusApps.length ? `${r.virusApps.length} encontrado(s)` : "consultada, nenhum vírus conhecido") : "não consultada"}.<br>
+          Cache: ${r.limpouCache ? (r.cacheKb > 1024 ? `${mb(r.cacheKb)} liberados` : "limpo") : "não foi limpo"}.</p>
+      </section>
+      <section class="cartao">
+        ${cab("triangle-alert", "Atenção necessária")}
+        ${r.sistema.map((t) => caixa("ambar", "triangle-alert", esc(t), "Verifique se há atualizações de software disponíveis.")).join("")}
+        <div class="linhas">${pend.map((x) => `<div class="linha">${ic("triangle-alert", "vermelho")}<div><b>${esc(x.nome)}</b><small>${esc(x.p)} · permanece no celular</small></div></div>`).join("")}
+          ${r.virusApps.filter((v) => v.feito === "ficou no celular").length ? "" : ""}</div>
+        ${!r.sistema.length && !pend.length ? caixa("verde", "circle-check", "Nada pendente", "Todos os itens marcados foram tratados.") : ""}
+        <p class="resumo-linhas">Instale apps apenas pela loja oficial e mantenha o celular atualizado.</p>
+      </section>
+      <div class="linha-botoes nao-imprimir"><button class="btn" id="btnVoltarRel">Voltar</button><button class="btn primario cresce" id="btnImprimir">${ic("printer")}Imprimir / salvar PDF</button></div>
+      <div class="so-impressao imp-rodape">${logoHtml()}</div>`;
   }
-
   // ---------------- configurações ----------------
   function configHtml() {
     const c = cfgAtual();
-    const cats = [["limpeza", "Limpeza, acelerador e bateria"], ["antivirus", "Antivírus"], ["lanterna", "Lanterna"], ["qr", "Leitor de QR Code"], ["pdf", "Leitor de PDF"], ["propaganda", "Tipos comuns de propaganda (papel de parede, VPN, temas…)"]];
-    const seg = (nome, ops, atual) => `<div class="seg-op">${ops.map(([v, t]) => `<button data-cfg="${nome}" data-v="${v}" class="${String(atual) === String(v) ? "ativo" : ""}">${t}</button>`).join("")}</div>`;
-    const chave = (nome, t, d, on) => `<label class="opcao"><input type="checkbox" data-chk="${nome}" ${on ? "checked" : ""}><span><b>${t}</b>${d ? `<small>${d}</small>` : ""}</span></label>`;
+    const cats = [["limpeza", "Limpeza, acelerador e bateria"], ["antivirus", "Antivírus"], ["lanterna", "Lanterna"], ["qr", "Leitor de QR Code"], ["pdf", "Leitor de PDF"], ["propaganda", "Papel de parede, VPN e temas"]];
+    const seg = (nome, ops, atual) => `<div class="seg c${ops.length}">${ops.map(([v, t]) => `<button data-cfg="${nome}" data-v="${v}" class="${String(atual) === String(v) ? "ativo" : ""}">${t}</button>`).join("")}</div>`;
+    const chave = (nome, t, on) => `<label class="linha-chave"><div><b>${t}</b></div><input type="checkbox" class="chave" data-chk="${nome}" ${on ? "checked" : ""}></label>`;
     const conf = [...st.confiaveis].sort();
+    const rigorTxt = { rigoroso: "Também sinaliza apps da loja com permissões sensíveis e qualquer app instalado fora da loja.", equilibrado: "Analisa categorias comuns de propaganda e sinais fortes de risco.", perigosos: "Mostra apenas sinais fortes: clones, vírus conhecidos e apps escondidos de fora da loja." }[c.rigor];
     return `
-      <div class="cfg-cab"><button class="btn-icone" id="btnFecharCfg" aria-label="Voltar">${ic("rotate-ccw")}</button><h1>Configurações</h1></div>
-      <section class="cartao"><div class="cab">${ic("search")}<h2>Rigor da varredura</h2></div>
+      <section class="cartao">${cab("scan-line", "Rigor da varredura")}
         ${seg("rigor", [["rigoroso", "Rigoroso"], ["equilibrado", "Equilibrado"], ["perigosos", "Só perigosos"]], c.rigor)}
-        <p class="nota">${c.rigor === "rigoroso" ? "Marca também apps da loja que abrem por cima das telas, ligam sozinhos ou usam acessibilidade, e qualquer app de fora da loja. Aparecem mais itens para você revisar." : c.rigor === "perigosos" ? "Mostra só o que tem sinal forte: clones, vírus conhecidos, administrador/acessibilidade de fora da loja, padrão de propaganda escondida." : "Como está hoje: os tipos clássicos de propaganda (limpeza, antivírus, lanterna, QR, PDF) e os sinais fortes."}</p></section>
-      <section class="cartao"><div class="cab">${ic("triangle-alert")}<h2>Categorias marcadas como suspeitas</h2></div>
-        ${cats.map(([k, t]) => chave("cat:" + k, t, "", c.categorias[k] !== false)).join("")}</section>
-      <section class="cartao"><div class="cab">${ic("thumbs-up")}<h2>Meus apps confiáveis</h2></div>
-        ${conf.length ? `<div class="lista-simples">${conf.map((p) => `<div><span>${esc(p)}</span><button class="mini" data-tirar-confio="${esc(p)}">${ic("x")}Tirar</button></div>`).join("")}</div>` : `<p class="suave">Nenhum ainda. Toque em “Confio” num app da lista para ele nunca mais aparecer como suspeito.</p>`}</section>
-      <section class="cartao"><div class="cab">${ic("shield-check")}<h2>Empresas confiáveis extras</h2></div>
-        <p class="nota">Nome do pacote ou começo dele (ex: <b>com.meubanco</b> vale para com.meubanco.app, com.meubanco.cartao…). Nunca entram como suspeitos.</p>
-        <form id="formExtra" class="linha-campo"><input id="inpExtra" placeholder="ex: br.com.minhaempresa" maxlength="120" autocomplete="off"><button class="btn" type="submit">${ic("check")}Adicionar</button></form>
-        ${c.extras.length ? `<div class="lista-simples">${c.extras.map((p, i) => `<div><span>${esc(p)}</span><button class="mini" data-tirar-extra="${i}">${ic("x")}Tirar</button></div>`).join("")}</div>` : ""}</section>
-      <section class="cartao"><div class="cab">${ic("sparkles")}<h2>Automação</h2></div>
-        ${chave("autoBase", "Depois de varrer, já consultar a base de vírus", "", c.autoBase)}
-        ${chave("autoArquivos", "Depois de varrer, já procurar arquivos APK guardados", "", c.autoArquivos)}
-        <p class="campo-tit">Ação em destaque na lista</p>
-        ${seg("acaoPadrao", [["desativar", "Desativar (dá para desfazer)"], ["remover", "Remover"]], c.acaoPadrao)}
-        <p class="nota">O botão “Limpeza completa” sempre faz tudo (varrer, base de vírus, arquivos APK e cache) e deixa você escolher o que remover no fim.</p></section>
-      <section class="cartao"><div class="cab">${ic("history")}<h2>Histórico</h2></div>
-        <p class="campo-tit">Guardar as varreduras por</p>
+        <p class="nota">${rigorTxt}</p></section>
+      <section class="cartao">${cab("triangle-alert", "Categorias suspeitas")}
+        <div class="chaves">${cats.map(([k, t]) => chave("cat:" + k, t, c.categorias[k] !== false)).join("")}</div></section>
+      <section class="cartao">${cab("shield-check", "Meus apps confiáveis")}
+        ${conf.length ? `<div class="lista-simples">${conf.map((p) => `<div><span>${esc(p)}</span><button class="btn pequeno" data-tirar-confio="${esc(p)}">${ic("x")}Tirar</button></div>`).join("")}</div>`
+          : `<p class="nota">Nenhum app adicionado. Toque em “Confio” na lista para excluí-lo das próximas varreduras.</p>`}</section>
+      <section class="cartao">${cab("shield-check", "Empresas confiáveis extras")}
+        <p class="nota">Informe o nome do pacote ou prefixo de uma empresa confiável.</p>
+        <form id="formExtra" class="linha-campo"><input id="inpExtra" placeholder="ex: br.com.minhaempresa" maxlength="120" autocomplete="off"><button class="btn primario" type="submit">Adicionar</button></form>
+        ${c.extras.length ? `<div class="lista-simples">${c.extras.map((p, i) => `<div><span>${esc(p)}</span><button class="btn pequeno" data-tirar-extra="${i}">${ic("x")}Tirar</button></div>`).join("")}</div>` : ""}</section>
+      <section class="cartao">${cab("sparkle", "Automação")}
+        <div class="chaves">${chave("autoBase", "Consultar a base de vírus após varrer", c.autoBase)}${chave("autoArquivos", "Procurar arquivos APK após varrer", c.autoArquivos)}</div>
+        <p class="rotulo">Ação em destaque na lista</p>
+        ${seg("acaoPadrao", [["desativar", "Desativar (reversível)"], ["remover", "Remover"]], c.acaoPadrao)}
+        <p class="nota">A limpeza completa reúne todas as verificações e permite escolher o que remover.</p></section>
+      <section class="cartao">${cab("history", "Histórico")}
+        <p class="rotulo">Guardar as varreduras por</p>
         ${seg("historicoDias", [[0, "Sempre"], [30, "30 dias"], [90, "90 dias"], [180, "6 meses"]], c.historicoDias)}
         <button class="btn perigo" id="btnApagarHist">${ic("trash-2")}Apagar todo o histórico</button></section>
-      <section class="cartao"><div class="cab">${ic("sparkles")}<h2>Tema</h2></div>
+      <section class="cartao">${cab("eye", "Aparência")}
         ${seg("tema", [["escuro", "Escuro"], ["claro", "Claro"]], c.tema)}</section>`;
   }
   function ligarConfig() {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
-    on("btnFecharCfg", () => { st.tela = "inicio"; desenhar(); });
     on("btnApagarHist", apagarHistorico);
     $app.querySelectorAll("[data-cfg]").forEach((b) => (b.onclick = async () => {
       const k = b.dataset.cfg, v = k === "historicoDias" ? Number(b.dataset.v) : b.dataset.v;
@@ -617,56 +699,76 @@
       await salvarConfig({ extras: [...cfgAtual().extras, v].slice(0, 100) }); desenhar();
     };
   }
-
   function desenhar() {
     if (!st.user) return;
-    if (st.tela === "config") { $app.innerHTML = configHtml(); ligarConfig(); return; }
+    const [nav, titulo, sub] = pagina();
+    document.querySelectorAll("[data-nav]").forEach((b) => b.classList.toggle("ativo", b.dataset.nav === nav));
+    document.getElementById("migalha").innerHTML = `<span>Nêmesis</span><i>/</i><span>${titulo}</span>`;
+    document.title = `${titulo} · Nêmesis`;
+    const topo = `<div class="pag-cab"><div class="so-impressao imp-marca">${logoHtml()}</div><h1>${titulo}</h1><p>${sub}</p></div>`;
+    if (st.tela === "config") { $app.innerHTML = topo + configHtml(); ligarConfig(); return; }
     if (st.tela === "relatorio" && st.finalizado) {
-      $app.innerHTML = relatorioHtml();
+      $app.innerHTML = topo + relatorioHtml();
       document.getElementById("btnImprimir").onclick = () => window.print();
-      document.getElementById("btnVoltarRel").onclick = () => { st.tela = "inicio"; desenhar(); };
+      document.getElementById("btnVoltarRel").onclick = () => { st.tela = "inicio"; desenhar(); window.scrollTo(0, 0); };
       return;
     }
     const semUsb = !(window.LimpaADB && window.LimpaADB.suportado);
-    $app.innerHTML = `
-      ${!st.cel ? `
-      <section class="cartao destaque">
-        <div class="cab">${ic("usb")}<h2>Conectar o celular</h2></div>
-        ${semUsb ? `<p class="alerta">${ic("triangle-alert")}Este navegador não consegue usar o cabo USB. Abra este site no <b>Chrome</b> ou no <b>Edge</b> (no PC ou no Android).</p>` : ""}
-        <ol class="passos">
-          <li>No celular que vai ser limpo: <b>Configurações → Sobre o telefone → Informações do software</b> e toque <b>7 vezes</b> em <b>Número da versão</b> (ativa as Opções do desenvolvedor).</li>
-          <li>Em <b>Configurações → Opções do desenvolvedor</b>, ligue a <b>Depuração USB</b>.</li>
-          <li>Ligue o cabo: no PC, cabo USB comum; em outro celular, cabo ou adaptador <b>OTG</b>. Deixe a tela do celular desbloqueada.</li>
-          <li>Toque em <b>Conectar</b>, escolha o aparelho e, no celular, toque em <b>Permitir</b>.</li>
-        </ol>
-        <button class="btn primario largo grande" id="btnConectar" ${semUsb || st.ocupado ? "disabled" : ""}>${ic("plug")}Conectar celular</button>
-        <p class="nota">No PC com Windows, se não aparecer o celular: feche programas que usam o celular (ex.: ADB, Android Studio, Samsung Smart Switch). Um celular não consegue varrer a si mesmo — use o PC ou um segundo celular.</p>
-        <div id="progresso">${progressoHtml()}</div>
-        ${st.finalizado ? `<button class="btn largo" id="btnVerRelatorio">${ic("history")}Ver o relatório da última limpeza</button>` : ""}
-      </section>` : `
-      <section class="cartao aparelho">
-        <div class="ap-topo"><span class="selo-grande">${ic("smartphone")}</span>
-          <div><b>${esc(st.info.fabricante)} ${esc(st.info.modelo)}</b><small>Android ${esc(st.info.android)}${st.armaz ? ` · ${gb(st.armaz.livreKb)} livres de ${gb(st.armaz.totalKb)}` : ""}</small></div>
-          <button class="btn-icone" id="btnDesc" aria-label="Desconectar" title="Desconectar">${ic("unplug")}</button></div>
-        ${st.armaz ? `<div class="barra armaz"><i data-w="${Math.round(100 * st.armaz.usadoKb / st.armaz.totalKb)}"></i></div>` : ""}
-        <div class="acoes-grade">
-          <button class="btn primario span" id="btnCompleta" ${st.ocupado ? "disabled" : ""}>${ic("sparkles")}Limpeza completa</button>
-          <button class="btn" id="btnVarrer" ${st.ocupado ? "disabled" : ""}>${ic("search")}${st.apps.length ? "Varrer de novo" : "Só varrer"}</button>
-          <button class="btn" id="btnCache" ${st.ocupado ? "disabled" : ""}>${ic("sparkles")}Limpar cache</button>
-          <button class="btn" id="btnFlagra" ${st.ocupado ? "disabled" : ""} title="Use quando uma propaganda aparecer do nada">${ic("crosshair")}Pegar no flagra</button>
-          <button class="btn span" id="btnFinalizar" ${st.ocupado ? "disabled" : ""}>${ic("circle-check")}Finalizar e gerar relatório</button>
+    const ch = (t) => `<span class="seta">${ic("chevron-right")}</span>${t}`;
+    $app.innerHTML = topo + (!st.cel ? `
+      <section class="hero">
+        <div class="hero-txt">
+          <span class="kicker">Aguardando conexão</span>
+          <h2>Seu celular. <br class="so-pc">Seu controle.</h2>
+          <p><span class="so-pc">Analise aplicativos, identifique possíveis ameaças e recupere espaço no dispositivo.</span><span class="so-mob">Analise aplicativos, identifique ameaças e recupere espaço.</span></p>
+          ${semUsb ? caixa("ambar", "triangle-alert", "Este navegador não consegue usar o cabo USB", "Abra o Nêmesis no Chrome ou no Edge (no PC ou no Android).") : ""}
+          <button class="btn primario hero-btn" id="btnConectar" ${semUsb || st.ocupado ? "disabled" : ""}>${ic("plug")}Conectar celular</button>
+          <div id="progresso">${progressoHtml()}</div>
         </div>
+        ${orbitaHtml("media")}
+      </section>
+      <section class="cartao">
+        ${cab("smartphone", "Como conectar seu celular")}
+        <ol class="passos">
+          <li><span class="num">01</span><span>No celular, abra Configurações ${ch("Sobre o telefone")} ${ch("Informações do software")} e toque 7 vezes em Número da versão.</span></li>
+          <li><span class="num">02</span><span>Em Configurações ${ch("Opções do desenvolvedor")}, ative a Depuração USB.</span></li>
+          <li><span class="num">03</span><span>Conecte o cabo USB ao PC ou use um adaptador OTG em outro celular. Mantenha a tela desbloqueada.</span></li>
+          <li><span class="num">04</span><span>Toque em Conectar celular, escolha o aparelho e, no celular, toque em Permitir.</span></li>
+        </ol>
+        ${caixa("roxo", "triangle-alert", "Conexão via USB", "No Windows, feche programas que usam o celular (ADB, Android Studio ou Samsung Smart Switch). Um celular não pode analisar a si mesmo.")}
+      </section>
+      ${st.finalizado ? `<button class="btn largo cartao-btn" id="btnVerRelatorio">${ic("history")}Ver relatório da última limpeza</button>` : ""}` : `
+      <section class="cartao">
+        ${cab("smartphone", "Dispositivo conectado")}
+        <div class="aparelho"><span class="ap-ico">${ic("smartphone")}</span><div><b>${esc(nomeAparelho())}</b><small class="verde">Android ${esc(st.info.android)} · USB conectado</small></div></div>
+        ${st.armaz ? `<div class="armaz"><b>Armazenamento</b><small>${gb(st.armaz.livreKb)} livres de ${gb(st.armaz.totalKb)}</small><div class="barra"><i data-w="${Math.round(100 * st.armaz.usadoKb / st.armaz.totalKb)}"></i></div></div>` : ""}
+        <button class="btn primario largo alto" id="btnCompleta" ${st.ocupado ? "disabled" : ""}>${ic("sparkle")}Limpeza completa</button>
+        <div class="grade3">
+          <button class="btn" id="btnVarrer" ${st.ocupado ? "disabled" : ""}>${ic("scan-line")}${st.apps.length ? "Varrer de novo" : "Só varrer"}</button>
+          <button class="btn" id="btnCache" ${st.ocupado ? "disabled" : ""}>${ic("sparkle")}Limpar cache</button>
+          <button class="btn" id="btnFlagra" ${st.ocupado ? "disabled" : ""} title="Use quando uma propaganda aparecer do nada">${ic("crosshair")}Pegar no flagra</button>
+        </div>
+        <button class="btn largo" id="btnFinalizar" ${st.ocupado ? "disabled" : ""}>${ic("file-text")}Finalizar e gerar relatório</button>
+        <button class="btn pequeno" id="btnDesc">${ic("plug")}Desconectar</button>
         <div id="progresso">${progressoHtml()}</div>
       </section>
       ${st.tela === "finalizar" ? finalizarHtml() : ""}
-      ${sistemaHtml()}
-      ${st.flagra ? flagraHtml() : ""}
       ${st.resultado ? resultadoHtml() : ""}
+      ${st.ultimoCache ? cacheHtml() : ""}
+      ${st.flagra ? flagraHtml() : ""}
+      ${sistemaHtml()}
       ${st.apps.length ? listaHtml() : ""}
-      ${arquivosHtml()}`}
+      ${arquivosHtml()}`) + `
       <section class="cartao" id="historico">${historicoHtml()}</section>`;
     aplicarLarguras($app);
     ligar();
+  }
+  function cacheHtml() {
+    const c = st.ultimoCache;
+    return `<section class="cartao">${cab("sparkle", "Cache limpo")}
+      <div class="kpis c2"><div class="kpi"><b class="verde">${c.liberado > 1024 ? mb(c.liberado) : "0 MB"}</b><small>Espaço liberado</small></div>
+        <div class="kpi"><b>${st.armaz ? gb(st.armaz.livreKb) : "—"}</b><small>Armazenamento livre</small></div></div>
+      ${caixa("verde", "check", c.liberado > 1024 ? "Cache limpo com sucesso." : "Cache limpo — não havia muito acumulado.")}</section>`;
   }
   function ligar() {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
@@ -677,7 +779,7 @@
     on("btnFinalizar", () => { st.tela = "finalizar"; desenhar(); document.getElementById("cardFinalizar")?.scrollIntoView({ behavior: "smooth", block: "center" }); });
     on("btnCancelarFin", () => { st.tela = "inicio"; desenhar(); });
     on("btnConfirmarFin", finalizar);
-    on("btnVerRelatorio", () => { st.tela = "relatorio"; desenhar(); });
+    on("btnVerRelatorio", () => { st.tela = "relatorio"; desenhar(); window.scrollTo(0, 0); });
     $app.querySelectorAll("[data-arq]").forEach((cx) => (cx.onchange = () => { cx.checked ? st.arquivos.marcados.add(cx.dataset.arq) : st.arquivos.marcados.delete(cx.dataset.arq); desenhar(); }));
     on("btnFecharRes", () => { st.resultado = null; desenhar(); });
     on("btnFecharFlagra", () => { st.flagra = null; desenhar(); });
@@ -685,7 +787,7 @@
     $app.querySelectorAll("[data-marcar]").forEach((cx) => (cx.onchange = () => { cx.checked ? st.marcados.add(cx.dataset.marcar) : st.marcados.delete(cx.dataset.marcar); atualizarBarra(); }));
     $app.querySelectorAll("[data-confio]").forEach((b) => (b.onclick = () => alternarConfio(b.dataset.confio)));
     $app.querySelectorAll("[data-reativar]").forEach((b) => (b.onclick = () => reativar(b.dataset.reativar)));
-    $app.querySelectorAll("[data-detalhes]").forEach((b) => (b.onclick = () => { const p = b.dataset.detalhes; st.abertos.has(p) ? st.abertos.delete(p) : st.abertos.add(p); desenhar(); }));
+    $app.querySelectorAll("[data-detalhes]").forEach((b) => (b.onclick = () => { const p = b.dataset.detalhes; if (st.abertos.has(p)) st.abertos.delete(p); else { st.abertos.add(p); st.foco = "detalhes"; } desenhar(); }));
     $app.querySelectorAll("[data-abrir-info]").forEach((b) => (b.onclick = () => abrirInfoNoCelular(b.dataset.abrirInfo)));
     $app.querySelectorAll("[data-ir]").forEach((b) => (b.onclick = () => { st.filtro = "todos"; desenhar(); document.querySelector(`[data-app="${b.dataset.ir}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }));
     on("btnMarcarTodos", () => { visiveis().forEach((a) => st.marcados.add(a.pacote)); desenhar(); });
@@ -707,47 +809,49 @@
     const s = suspeitos(), alto = s.filter((a) => a.nivel === "alto").length;
     const lista = visiveis();
     const n = st.marcados.size;
-    return `<section class="cartao">
-      <div class="resumo">
-        <div class="kpi alto"><b>${alto}</b><small>perigosos</small></div>
-        <div class="kpi medio"><b>${s.length - alto}</b><small>suspeitos</small></div>
-        <div class="kpi"><b>${st.apps.length}</b><small>apps instalados</small></div>
+    const B = st.baseConsultada;
+    const remover = (pri) => `<button class="btn pequeno ${pri ? "perigo-cheio" : "perigo"}" id="btnRemover" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Remover</button>`;
+    const desativar = (pri) => `<button class="btn pequeno ${pri ? "primario" : ""}" id="btnDesativar" ${!n || st.ocupado ? "disabled" : ""}>${ic("ban")}Desativar</button>`;
+    return `<section class="cartao" id="cardApps">
+      ${cab("scan-line", "Aplicativos analisados")}
+      <div class="kpis">
+        <div class="kpi"><b class="vermelho">${alto}</b><small>Perigosos</small></div>
+        <div class="kpi"><b class="ambar">${s.length - alto}</b><small>Suspeitos</small></div>
+        <div class="kpi"><b>${st.apps.length}</b><small>Instalados</small></div>
       </div>
-      <div class="filtros">
+      <div class="seg c${st.desativados.size ? 3 : 2} abas">
         <button data-filtro="suspeitos" class="${st.filtro === "suspeitos" ? "ativo" : ""}">Suspeitos (${s.length})</button>
         <button data-filtro="todos" class="${st.filtro === "todos" ? "ativo" : ""}">Todos (${st.apps.length})</button>
         ${st.desativados.size ? `<button data-filtro="desativados" class="${st.filtro === "desativados" ? "ativo" : ""}">Desativados (${st.apps.filter((a) => a.desativado).length})</button>` : ""}
       </div>
-      <p class="nota">Apps de empresas grandes vindos da loja (Samsung, Google, Mercado Livre, Facebook, bancos…) ficam de fora — a não ser que sejam clones instalados por fora. Já vêm marcados os perigosos e os de limpeza, antivírus, bateria, lanterna, QR Code e PDF. <b>Desmarque o que você instalou de propósito</b> ou toque em “Confio”.</p>
-      <div class="base-virus ${st.baseConsultada && st.baseConsultada.achados ? "ruim" : ""}">${ic("shield-alert")}
-        <span>${st.baseConsultada ? (st.baseConsultada.achados ? `<b>${st.baseConsultada.achados} ${st.baseConsultada.achados === 1 ? "vírus conhecido encontrado" : "vírus conhecidos encontrados"}</b> em ${st.baseConsultada.total} apps consultados.`
-          : `<b>Nenhum vírus conhecido</b> nos ${st.baseConsultada.total} apps consultados na MalwareBazaar.`) : `Confira os apps numa base mundial de vírus (MalwareBazaar). Apps de empresas conhecidas ficam de fora.`}</span>
-        <button class="btn" id="btnBase" ${st.ocupado ? "disabled" : ""}>${ic("search")}${st.baseConsultada ? "Consultar de novo" : "Consultar base de vírus"}</button></div>
-      <div class="sel-rapida"><button class="link" id="btnMarcarTodos">Marcar todos da lista</button><button class="link" id="btnDesmarcar">Desmarcar todos</button></div>
-      <div class="apps">${lista.length ? lista.map(appHtml).join("") : `<p class="vazio">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado 🎉" : "Nada aqui."}</p>`}</div>
-      <div class="barra-acao" id="barraAcao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
-        ${cfgAtual().acaoPadrao === "remover"
-          ? `<button class="btn" id="btnDesativar" ${!n || st.ocupado ? "disabled" : ""}>${ic("ban")}Desativar</button>
-             <button class="btn perigo" id="btnRemover" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Remover</button>`
-          : `<button class="btn" id="btnRemover" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Remover</button>
-             <button class="btn primario" id="btnDesativar" ${!n || st.ocupado ? "disabled" : ""}>${ic("ban")}Desativar</button>`}</div>
+      <p class="nota">Apps de empresas conhecidas instalados pela loja ficam de fora, salvo sinais de clonagem. Revise os itens marcados antes de remover.</p>
+      ${!B ? caixa("roxo", "triangle-alert", "Consultar a base mundial de vírus", "Compare com ameaças conhecidas na MalwareBazaar.")
+        : B.achados ? caixa("vermelho", "triangle-alert", `${B.achados} ${B.achados === 1 ? "vírus conhecido encontrado" : "vírus conhecidos encontrados"}`, `${B.total} apps consultados · MalwareBazaar`)
+        : caixa("verde", "circle-check", "Nenhum vírus conhecido", `${B.total} apps consultados · MalwareBazaar`)}
+      <button class="btn largo" id="btnBase" ${st.ocupado ? "disabled" : ""}>${ic("scan-line")}${B ? "Consultar de novo" : "Consultar base de vírus"}</button>
+      <div class="barra-sel" id="barraAcao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
+        <div class="dir">${cfgAtual().acaoPadrao === "remover" ? desativar(false) + remover(true) : remover(false) + desativar(true)}</div></div>
+      <div class="sel-rapida"><button class="link" id="btnMarcarTodos">Marcar todos</button><button class="link" id="btnDesmarcar">Desmarcar todos</button></div>
+      <div class="apps">${lista.length ? lista.map(appHtml).join("") : `<p class="nota">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado." : "Nada aqui."}</p>`}</div>
     </section>`;
   }
   function appHtml(a) {
     const [rot, cls] = NIVEL[a.nivel] || NIVEL.ok;
+    const aberto = st.abertos.has(a.pacote), confio = st.confiaveis.has(a.pacote);
     return `<div class="app ${cls}" data-app="${esc(a.pacote)}">
-      <label class="marca-app"><input type="checkbox" data-marcar="${esc(a.pacote)}" ${st.marcados.has(a.pacote) ? "checked" : ""} aria-label="Selecionar ${esc(a.nome)}"><i></i></label>
-      <div class="app-txt">
-        <div class="app-nome"><b>${esc(a.nome)}</b><span class="nivel ${cls}">${rot}</span>${a.desativado ? `<span class="nivel info">Desativado</span>` : ""}</div>
-        <small class="pacote">${esc(a.pacote)}${a.loja ? ` · ${esc(a.loja)}` : ""}${a.instalado ? ` · instalado em ${dataBR(a.instalado)}` : ""}</small>
-        ${a.motivos.length ? `<ul class="motivos">${a.motivos.map((m) => `<li class="${m.nivel}">${esc(m.t)}</li>`).join("")}</ul>` : ""}
-        ${st.abertos.has(a.pacote) ? detalhesHtml(a) : ""}
+      <div class="app-cab">
+        <label class="chk"><input type="checkbox" data-marcar="${esc(a.pacote)}" ${st.marcados.has(a.pacote) ? "checked" : ""} aria-label="Selecionar ${esc(a.nome)}"><i>${ic("check")}</i></label>
+        <div class="app-id"><b>${esc(a.nome)}</b><small>${esc(a.pacote)}</small>${a.instalado ? `<small>Instalado em ${dataBR(a.instalado)}</small>` : ""}</div>
+        <div class="pilulas"><span class="pilula ${cls}">${rot}</span>${a.desativado ? `<span class="pilula info">Desativado</span>` : ""}</div>
       </div>
+      ${a.motivos.length ? `<ul class="motivos">${a.motivos.map((m) => `<li class="${/^Vírus conhecido/.test(m.t) ? "virus" : ""}">${esc(m.t)}</li>`).join("")}</ul>` : ""}
       <div class="app-acoes">
-        <button class="mini ${st.confiaveis.has(a.pacote) ? "ativo" : ""}" data-confio="${esc(a.pacote)}" title="Marcar como confiável">${ic("thumbs-up")}${st.confiaveis.has(a.pacote) ? "Confiável" : "Confio"}</button>
-        <button class="mini ${st.abertos.has(a.pacote) ? "ativo" : ""}" data-detalhes="${esc(a.pacote)}">${ic("info")}Detalhes</button>
+        <button class="mini ${confio ? "ativo" : ""}" data-confio="${esc(a.pacote)}" title="Marcar como confiável">${ic("check")}${confio ? "Confiável" : "Confio"}</button>
+        <button class="mini ${aberto ? "ativo" : ""}" data-detalhes="${esc(a.pacote)}">${ic("eye")}Detalhes</button>
         ${a.desativado ? `<button class="mini" data-reativar="${esc(a.pacote)}">${ic("rotate-ccw")}Reativar</button>` : ""}
-      </div></div>`;
+      </div>
+      ${aberto ? detalhesHtml(a) : ""}
+    </div>`;
   }
   const NOMES_PERM = {
     RECEIVE_BOOT_COMPLETED: "Ligar sozinho quando o celular inicia", SYSTEM_ALERT_WINDOW: "Aparecer por cima de outros apps", REQUEST_INSTALL_PACKAGES: "Instalar outros apps",
@@ -761,22 +865,24 @@
   function detalhesHtml(a) {
     const perms = (a.perms || []).map((x) => x.replace(/^.*permission\./, "")).sort();
     const importantes = perms.filter((x) => NOMES_PERM[x]), outras = perms.filter((x) => !NOMES_PERM[x]);
-    return `<div class="detalhes">
+    const hashCurto = a.hash ? a.hash.slice(0, 8) + "…" + a.hash.slice(-4) : "";
+    return `<div class="det">
+      <b class="det-tit">Informações técnicas</b>
       <dl>
         <dt>Pacote</dt><dd>${esc(a.pacote)}</dd>
         ${a.versao ? `<dt>Versão</dt><dd>${esc(a.versao)}</dd>` : ""}
-        <dt>Origem</dt><dd>${esc(a.loja || "Fora da loja")}${a.instalador ? ` <small>(${esc(a.instalador)})</small>` : ""}</dd>
-        ${a.instalado ? `<dt>Instalado em</dt><dd>${dataBR(a.instalado)}${a.deFabrica ? " <small>(data padrão de app de fábrica — não é a data real)</small>" : ""}</dd>` : ""}
-        ${a.atualizado ? `<dt>Última atualização</dt><dd>${dataBR(a.atualizado)}</dd>` : ""}
-        ${a.apk ? `<dt>Arquivo</dt><dd><small>${esc(a.apk)}</small></dd>` : ""}
-        ${a.hash ? `<dt>SHA-256</dt><dd><small>${esc(a.hash)}</small> ${a.virus ? `<b class="txt-ruim">— vírus: ${esc(a.virus.assinatura || "conhecido")}</b>` : "<small>(não está na base de vírus)</small>"}</dd>` : ""}
+        <dt>Origem</dt><dd>${esc(a.loja || "Fora da loja")}${a.instalador ? ` · ${esc(a.instalador)}` : ""}</dd>
+        ${a.instalado ? `<dt>Instalado em</dt><dd>${dataBR(a.instalado)}${a.deFabrica ? " · data padrão de app de fábrica" : ""}</dd>` : ""}
+        ${a.atualizado ? `<dt>Atualizado em</dt><dd>${dataBR(a.atualizado)}</dd>` : ""}
+        ${a.apk ? `<dt>Arquivo</dt><dd>${esc(a.apk.replace(/^\/data\/app\/.*\//, "/data/app/…/"))}</dd>` : ""}
+        ${a.hash ? `<dt>SHA-256</dt><dd title="${esc(a.hash)}">${esc(hashCurto)} · ${a.virus ? `<b class="vermelho">vírus ${esc(a.virus.assinatura || "conhecido")}</b>` : "não consta na base de vírus"}</dd>` : ""}
       </dl>
-      ${importantes.length ? `<p class="det-tit">O que ele pode fazer</p><ul class="perms">${importantes.map((x) => `<li>${esc(NOMES_PERM[x])}</li>`).join("")}</ul>` : ""}
+      ${importantes.length ? `<p class="det-perm">Pode: ${importantes.map((x) => esc(NOMES_PERM[x].toLowerCase())).join(", ")}.</p>` : ""}
       ${outras.length ? `<details class="det-mais"><summary>Outras ${outras.length} permissões</summary><p>${outras.map(esc).join(", ")}</p></details>` : ""}
       <div class="det-acoes">
-        <button class="mini" data-abrir-info="${esc(a.pacote)}">${ic("smartphone")}Abrir no celular</button>
-        <a class="mini" href="https://play.google.com/store/apps/details?id=${encodeURIComponent(a.pacote)}" target="_blank" rel="noopener noreferrer">${ic("search")}Ver na Play Store</a>
-        <a class="mini" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.pacote + '"')}" target="_blank" rel="noopener noreferrer">${ic("search")}Pesquisar no Google</a>
+        <button class="btn pequeno largo" data-abrir-info="${esc(a.pacote)}">Abrir no celular</button>
+        <a class="btn pequeno largo" href="https://play.google.com/store/apps/details?id=${encodeURIComponent(a.pacote)}" target="_blank" rel="noopener noreferrer">Ver na Play Store</a>
+        <a class="btn pequeno largo" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.pacote + '"')}" target="_blank" rel="noopener noreferrer">Pesquisar no Google</a>
       </div></div>`;
   }
   // ---------------- base de vírus (MalwareBazaar) ----------------
@@ -822,7 +928,7 @@
       });
       st.apps.forEach((a) => { if (a.virus) st.marcados.add(a.pacote); });
       st.apps.sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
-      st.baseConsultada = { total: hashes.length, achados: n, em: new Date() };
+      st.baseConsultada = { total: hashes.length, achados: n, em: new Date() }; st.foco = "base";
       await registrarAcao({ acao: "base", consultados: hashes.length, virus: n });
       aviso(n ? `Atenção: ${n} ${n === 1 ? "app é vírus conhecido" : "apps são vírus conhecidos"}!` : `Nenhum dos ${hashes.length} apps está na base de vírus`, !!n);
     } catch (e) { aviso("Não consegui consultar a base: " + (e.message || e), true); }
@@ -837,38 +943,49 @@
 
   function resultadoHtml() {
     const r = st.resultado, verbo = r.tipo === "remover" ? "removidos" : "desativados";
-    return `<section class="cartao resultado">
-      <div class="cab">${ic("circle-check")}<h2>${r.ok.length} ${r.ok.length === 1 ? "app" : "apps"} ${verbo}</h2><button class="btn-icone" id="btnFecharRes" aria-label="Fechar">${ic("x")}</button></div>
-      ${r.admin.length ? `<div class="alerta">${ic("triangle-alert")}<div><b>${r.admin.length} ${r.admin.length === 1 ? "app é" : "apps são"} administrador do dispositivo</b> e o Android não deixa remover assim: ${r.admin.map((a) => esc(a.nome)).join(", ")}.
-        <br>Abra a tela abaixo no celular, desmarque o app e depois tente remover de novo. Se não der, a saída mais segura é a <b>restauração de fábrica</b>.
-        <button class="btn" id="btnAdmins">${ic("settings")}Abrir tela de administradores no celular</button></div></div>` : ""}
-      ${r.falha.length ? `<div class="alerta">${ic("info")}<div><b>Não deu certo com ${r.falha.length}:</b><ul>${r.falha.map((f) => `<li>${esc(f.a.nome)} — ${esc(f.out || "sem resposta")}</li>`).join("")}</ul>
-        Alguns apps de fábrica não podem ser mexidos. Tente <b>Desativar</b> no lugar de Remover.</div></div>` : ""}
-      <p class="nota">Dica: depois de limpar, reinicie o celular e faça uma nova varredura.</p></section>`;
+    return `<section class="cartao">
+      ${cab("check", `${r.ok.length} ${r.ok.length === 1 ? "app" : "apps"} ${r.ok.length === 1 ? verbo.slice(0, -1) : verbo}`, `<button class="btn-icone fechar" id="btnFecharRes" aria-label="Fechar">${ic("x")}</button>`)}
+      ${r.admin.length ? caixa("ambar", "triangle-alert", `${r.admin.length} ${r.admin.length === 1 ? "app administrador" : "apps administradores"}: ${r.admin.map((a) => esc(a.nome)).join(", ")}`,
+        "O Android não permite removê-lo diretamente. Desmarque-o na tela de administradores e tente novamente. Se não der, a saída mais segura é a restauração de fábrica.",
+        `<button class="btn pequeno" id="btnAdmins">${ic("settings")}Abrir tela de administradores</button>`) : ""}
+      ${r.falha.length ? caixa("vermelho", "info", `Não deu certo com ${r.falha.length}`, r.falha.map((f) => `${esc(f.a.nome)}: ${esc(f.out || "sem resposta")}`).join("<br>") + "<br>Alguns apps de fábrica não podem ser removidos. Tente Desativar.") : ""}
+      <p class="nota">Reinicie o celular e execute uma nova varredura.</p></section>`;
   }
   function flagraHtml() {
     const f = st.flagra;
     const linhas = f.pacs.map((p) => {
       const a = st.apps.find((x) => x.pacote === p);
-      return `<li>${a ? `<b>${esc(a.nome)}</b> <small>${esc(p)}</small> <span class="nivel ${(NIVEL[a.nivel] || NIVEL.ok)[1]}">${(NIVEL[a.nivel] || NIVEL.ok)[0]}</span> <button class="link" data-ir="${esc(p)}">ver na lista</button>`
-        : `<b>${esc(p)}</b> <small>${st.apps.length ? "app do sistema, de fábrica ou já removido" : "faça a varredura para ver detalhes"}</small>`}</li>`;
+      if (!a) return `<div class="linha">${ic("info", "suave")}<div><b>${esc(p)}</b><small>${st.apps.length ? "App do sistema, de fábrica ou já removido" : "Faça a varredura para ver detalhes"}</small></div></div>`;
+      const [rot, cls] = NIVEL[a.nivel] || NIVEL.ok, ruim = cls === "alto" || cls === "medio";
+      return `<div class="linha">${ic(ruim ? "triangle-alert" : "check", ruim ? "vermelho" : "verde")}<div><b>${esc(a.nome)}</b><small>${esc(p)} · ${rot} · <button class="link" data-ir="${esc(p)}">Ver na lista</button></small></div></div>`;
     }).join("");
     return `<section class="cartao" id="cardFlagra">
-      <div class="cab">${ic("crosshair")}<h2>Quem estava na tela agora</h2><button class="btn-icone" id="btnFecharFlagra" aria-label="Fechar">${ic("x")}</button></div>
-      ${f.pacs.length ? `<p class="nota">O primeiro da lista é o que estava aberto no momento; os outros são os últimos usados. Se a propaganda estava na tela, o culpado costuma ser o primeiro que não é um app que você abriu.</p><ol class="flagra">${linhas}</ol>`
-        : `<p class="nota">Não havia nenhum app na frente (só a tela inicial). Toque em “Pegar no flagra” <b>enquanto a propaganda estiver aparecendo</b>.</p>`}
+      ${cab("crosshair", "Quem estava na tela agora", `<button class="btn-icone fechar" id="btnFecharFlagra" aria-label="Fechar">${ic("x")}</button>`)}
+      ${f.pacs.length ? `<p class="nota">O primeiro da lista estava aberto no momento. Os demais foram usados recentemente.</p><div class="linhas">${linhas}</div>`
+        : `<p class="nota">Não havia nenhum app na frente (só a tela inicial). Toque em “Pegar no flagra” enquanto a propaganda estiver aparecendo.</p>`}
     </section>`;
   }
   function historicoHtml() {
-    if (!st.historico.length) return `<div class="cab">${ic("history")}<h2>Histórico</h2></div><p class="vazio">As varreduras aparecem aqui.</p>`;
-    return `<div class="cab">${ic("history")}<h2>Histórico</h2></div><div class="hist">${st.historico.map((h) => {
+    const topo = cab("history", "Histórico de análises");
+    if (!st.historico.length) return `${topo}<p class="nota">Ainda não há varreduras registradas.</p>`;
+    return `${topo}<div class="linhas">${st.historico.map((h) => {
       const r = h.resumo || {}, ac = r.acoes || [];
-      const rem = ac.filter((x) => x.acao === "remover").length, des = ac.filter((x) => x.acao === "desativar").length, cache = ac.find((x) => x.acao === "cache");
-      return `<div class="hist-linha"><b>${esc(h.aparelho || "Celular")}</b><small>${new Date(h.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} · Android ${esc(h.android || "")}</small>
-        <span>${r.alto || 0} perigosos · ${r.medio || 0} suspeitos${rem ? ` · ${rem} removidos` : ""}${des ? ` · ${des} desativados` : ""}${cache ? ` · cache limpo` : ""}${(() => { const b = ac.filter((x) => x.acao === "base").pop(); return b ? ` · base de vírus: ${b.virus ? b.virus + " encontrado(s)" : "limpo"}` : ""; })()}${(() => { const f = ac.filter((x) => x.acao === "apagar_arquivos").reduce((t, x) => t + (x.apagados || 0), 0); return f ? ` · ${f} arquivo(s) APK apagado(s)` : ""; })()}</span></div>`;
+      const rem = ac.filter((x) => x.acao === "remover").length, des = ac.filter((x) => x.acao === "desativar").length, cache = ac.some((x) => x.acao === "cache");
+      const base = ac.filter((x) => x.acao === "base").pop();
+      const pend = (r.alto || 0) + (r.medio || 0);
+      const partes = rem || des
+        ? [rem ? `${rem} ${rem === 1 ? "removido" : "removidos"}` : "", des ? `${des} ${des === 1 ? "desativado" : "desativados"}` : "", `${pend} ${pend === 1 ? "pendente" : "pendentes"}`]
+        : [`${r.alto || 0} ${r.alto === 1 ? "perigoso" : "perigosos"}`, `${r.medio || 0} ${r.medio === 1 ? "suspeito" : "suspeitos"}`];
+      if (cache) partes.push("cache limpo");
+      if (base && base.virus) partes.push(`${base.virus} com vírus`);
+      const d = new Date(h.criado_em);
+      return `<div class="linha">${ic("smartphone", "suave")}<div><b>${esc((h.aparelho || "Celular").replace(/^./, (c) => c.toUpperCase()))}</b>
+        <small>${d.toLocaleDateString("pt-BR")} · ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · Android ${esc(h.android || "")}</small>
+        <small>${partes.filter(Boolean).join(" · ")}</small></div></div>`;
     }).join("")}</div>`;
   }
   function desenharHistorico() { const el = document.getElementById("historico"); if (el) el.innerHTML = historicoHtml(); }
 
+  montarMoldura();
   iniciar();
 })();

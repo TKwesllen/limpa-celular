@@ -1,4 +1,4 @@
-# Limpa Celular
+# Nêmesis
 
 Site para varrer e limpar celulares Android ligados por cabo USB, direto do navegador (Chrome ou Edge, no PC ou em outro celular com cabo OTG).
 

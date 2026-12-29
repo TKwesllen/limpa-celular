@@ -43,7 +43,7 @@
   // Tipos de app que o usuário pediu para tratar como suspeitos (e os que costumam vir de propaganda)
   // Os culpados clássicos de propaganda fora do app (adware): contam mesmo vindos da loja
   const CATEGORIAS = [
-    { k: "limpeza", nome: "App de limpeza / acelerador / economia de bateria", re: /clean|cleaner|junk|booster|boost|speed.?up|optimi[sz]|phone.?master|cpu.?cool|cooler|battery|bateria|power.?(saver|doctor|master)|ram.?(clean|boost)|memory.?clean|limpa|faxina|acelera/, forte: true },
+    { k: "limpeza", nome: "App de limpeza, acelerador ou economia de bateria", re: /clean|cleaner|junk|booster|boost|speed.?up|optimi[sz]|phone.?master|cpu.?cool|cooler|battery|bateria|power.?(saver|doctor|master)|ram.?(clean|boost)|memory.?clean|limpa|faxina|acelera/, forte: true },
     { k: "antivirus", nome: "Antivírus / \"segurança\"", re: /antivirus|anti.?virus|virus|mobile.?security|total.?security|security.?master|safe.?security|max.?security|protector|defender/, forte: true },
     { k: "lanterna", nome: "Lanterna", re: /flash.?light|lanterna|torch|led.?light/, forte: true },
     { k: "qr", nome: "Leitor de QR Code", re: /qr.?(code|scan|reader)|qrcode|barcode|scanner.?qr/, forte: true },
@@ -140,7 +140,7 @@
   const ORIGENS = { "com.android.chrome": "baixado pelo Chrome", "com.whatsapp": "recebido pelo WhatsApp", "com.whatsapp.w4b": "recebido pelo WhatsApp Business",
     "org.telegram.messenger": "recebido pelo Telegram", "com.google.android.gm": "anexo do Gmail", "com.sec.android.app.sbrowser": "baixado pelo navegador Samsung",
     "com.android.shell": "instalado por cabo (ADB)", "adb": "instalado por cabo (ADB)" };
-  const origem = (inst) => !inst || INSTALADORES_MANUAIS.test(inst) ? "por arquivo APK" : ORIGENS[inst] || `por ${inst}`;
+  const origem = (inst) => !inst || INSTALADORES_MANUAIS.test(inst) ? "APK" : ORIGENS[inst] || `por ${inst}`;
 
   // ---- avaliação de risco ----
   // Devolve { nivel: "alto" | "medio" | "info" | "ok" | "confiavel", motivos: [{t, nivel}], categoria, preMarcar }
@@ -178,44 +178,44 @@
     if (!foraDaLoja) {
       // Veio da loja oficial: só os tipos clássicos de adware são suspeitos; os acessos especiais só reforçam
       if (!categoria) {
-        if (oculto && sobrepoe && boot) add("Escondido, abre por cima das telas e liga sozinho (padrão de app de propaganda)", "alto");
+        if (oculto && sobrepoe && boot) add("Padrão típico de propaganda em tela cheia", "alto");
         else if (rigor === "rigoroso" && (acess || admin || (oculto && sobrepoe) || (sobrepoe && boot))) {
-          if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", "medio");
-          if (admin) add("É administrador do dispositivo (difícil de remover)", "medio");
-          if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "medio");
-          if (oculto) add("Ícone escondido (não aparece na tela de apps)", "medio");
-          if (boot) add("Liga sozinho quando o celular inicia", "medio");
+          if (acess) add("Acesso de acessibilidade", "medio");
+          if (admin) add("Administrador do dispositivo", "medio");
+          if (sobrepoe) add("Pode aparecer por cima de outros apps", "medio");
+          if (oculto) add("Ícone escondido", "medio");
+          if (boot) add("Inicia junto com o celular", "medio");
         }
         else return { ...base, nivel: "ok", motivos: [], preMarcar: false };
       } else {
-        add(categoria.nome + " — tipo de app que mais mostra propaganda fora do app", "medio");
-        if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "alto");
-        if (oculto) add("Ícone escondido (não aparece na tela de apps)", "alto");
-        if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", "alto");
-        if (admin) add("É administrador do dispositivo (difícil de remover)", "alto");
+        add(`${categoria.nome} da ${loja || "loja"}`, "medio");
+        if (sobrepoe) add("Pode aparecer por cima de outros apps", "alto");
+        if (oculto) add("Ícone escondido", "alto");
+        if (acess) add("Acesso de acessibilidade", "alto");
+        if (admin) add("Administrador do dispositivo", "alto");
         if (notif) add("Lê todas as notificações", "medio");
-        if (boot && (sobrepoe || oculto)) add("Liga sozinho quando o celular inicia", "medio");
+        if (boot && (sobrepoe || oculto)) add("Inicia junto com o celular", "medio");
       }
     } else {
       // Fora da loja: aqui os sinais valem mais
       add(`Instalado fora da loja (${origem(app.instalador)})`, "medio");
       for (const [nome, re, oficiais] of IMITADOS) {
         if (!re.test(pl) || oficiais.includes(p)) continue;
-        add(`Se passa por ${nome}, mas não é o app oficial`, "alto");
+        add(`Se passa por ${nome}, mas não é oficial`, "alto");
         break;
       }
       if (/^(com\.android|android)\./.test(pl)) add("Usa nome de app do sistema sem ser do sistema", "alto");
-      if (admin) add("É administrador do dispositivo (difícil de remover)", "alto");
-      if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", "alto");
-      if (oculto) add("Ícone escondido (não aparece na tela de apps)", "medio");
-      if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "medio");
+      if (admin) add("Administrador do dispositivo", "alto");
+      if (acess) add("Acesso de acessibilidade", "alto");
+      if (oculto) add("Ícone escondido", "medio");
+      if (sobrepoe) add("Pode aparecer por cima de outros apps", "medio");
       if (notif) add("Lê todas as notificações", "medio");
-      if (instala) add("Tem permissão para instalar outros apps", "alto");
+      if (instala) add("Permissão para instalar apps", "alto");
       if (smsPadrao) add("Está como app padrão de SMS", "alto");
       if (tem(PERM.SMS)) add("Lê ou envia SMS", "alto");
       if (tem(PERM.LIGACOES)) add("Acessa ligações", "medio");
-      if (boot && (oculto || sobrepoe)) add("Liga sozinho quando o celular inicia", "medio");
-      if (oculto && sobrepoe) add("Combinação típica de app de propaganda: escondido e abre por cima das telas", "alto");
+      if (boot && (oculto || sobrepoe)) add("Inicia junto com o celular", "medio");
+      if (oculto && sobrepoe) add("Padrão típico de propaganda em tela cheia", "alto");
       if (categoria) add(categoria.nome, "medio");
     }
 
