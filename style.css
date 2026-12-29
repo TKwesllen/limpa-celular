@@ -256,9 +256,11 @@ html.claro .det { background: #FFFFFF; }
 .det-perm { font-size: 13px; margin: 6px 0; }
 .det-mais { font-size: 12.5px; color: var(--suave); margin: 6px 0; }
 .det-mais summary { cursor: pointer; }
-.det-acoes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.det-acoes .btn { height: 30px; font-size: 12.5px; background: var(--fundo); }
-html.claro .det-acoes .btn { background: var(--cartao); }
+.det-acoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.det-acoes .mini { height: 40px; padding: 0 14px; gap: 8px; border-radius: 10px; border-color: var(--borda); background: var(--cartao-2); font-size: 14px; text-decoration: none; }
+.det-acoes .mini .ic { width: 17px; height: 17px; }
+.det-acoes .mini:hover { border-color: var(--borda-2); background: var(--cartao); }
+html.claro .det-acoes .mini { background: var(--cartao); }
 
 /* arquivos APK */
 .resumo-arq { font-weight: 600; margin: 0 0 4px; color: var(--suave); }

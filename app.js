@@ -880,9 +880,9 @@
       ${importantes.length ? `<p class="det-perm">Pode: ${importantes.map((x) => esc(NOMES_PERM[x].toLowerCase())).join(", ")}.</p>` : ""}
       ${outras.length ? `<details class="det-mais"><summary>Outras ${outras.length} permissões</summary><p>${outras.map(esc).join(", ")}</p></details>` : ""}
       <div class="det-acoes">
-        <button class="btn pequeno largo" data-abrir-info="${esc(a.pacote)}">Abrir no celular</button>
-        <a class="btn pequeno largo" href="https://play.google.com/store/apps/details?id=${encodeURIComponent(a.pacote)}" target="_blank" rel="noopener noreferrer">Ver na Play Store</a>
-        <a class="btn pequeno largo" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.pacote + '"')}" target="_blank" rel="noopener noreferrer">Pesquisar no Google</a>
+        <button class="mini" data-abrir-info="${esc(a.pacote)}">${ic("smartphone")}Abrir no celular</button>
+        <a class="mini" href="https://play.google.com/store/apps/details?id=${encodeURIComponent(a.pacote)}" target="_blank" rel="noopener noreferrer">${ic("search")}Ver na Play Store</a>
+        <a class="mini" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.pacote + '"')}" target="_blank" rel="noopener noreferrer">${ic("search")}Pesquisar no Google</a>
       </div></div>`;
   }
   // ---------------- base de vírus (MalwareBazaar) ----------------
