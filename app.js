@@ -349,7 +349,7 @@
         <button data-filtro="todos" class="${st.filtro === "todos" ? "ativo" : ""}">Todos (${st.apps.length})</button>
         ${st.desativados.size ? `<button data-filtro="desativados" class="${st.filtro === "desativados" ? "ativo" : ""}">Desativados (${st.apps.filter((a) => a.desativado).length})</button>` : ""}
       </div>
-      <p class="nota">Já vêm marcados os perigosos e os de limpeza, antivírus, PDF e propaganda. <b>Desmarque o que você instalou de propósito</b> — ou toque em “Confio” para ele não aparecer mais como suspeito.</p>
+      <p class="nota">Apps de empresas grandes vindos da loja (Samsung, Google, Mercado Livre, Facebook, bancos…) ficam de fora — a não ser que sejam clones instalados por fora. Já vêm marcados os perigosos e os de limpeza, antivírus, bateria, lanterna, QR Code e PDF. <b>Desmarque o que você instalou de propósito</b> ou toque em “Confio”.</p>
       <div class="sel-rapida"><button class="link" id="btnMarcarTodos">Marcar todos da lista</button><button class="link" id="btnDesmarcar">Desmarcar todos</button></div>
       <div class="apps">${lista.length ? lista.map(appHtml).join("") : `<p class="vazio">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado 🎉" : "Nada aqui."}</p>`}</div>
       <div class="barra-acao" id="barraAcao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>

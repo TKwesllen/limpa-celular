@@ -37,12 +37,19 @@
   ];
 
   // Tipos de app que o usuário pediu para tratar como suspeitos (e os que costumam vir de propaganda)
+  // Os culpados clássicos de propaganda fora do app (adware): contam mesmo vindos da loja
   const CATEGORIAS = [
-    { k: "limpeza", nome: "App de limpeza / acelerador", re: /clean|cleaner|junk|booster|boost|speed.?up|optimi[sz]|phone.?master|cpu.?cool|cooler|battery.?(saver|doctor|master|boost)|ram.?(clean|boost)|memory.?clean|limpa|faxina|acelera/, forte: true },
-    { k: "antivirus", nome: "Antivírus / segurança", re: /antivirus|anti.?virus|virus|mobile.?security|total.?security|security.?master|safe.?security|max.?security|virus.?clean|protector|defender/, forte: true },
-    { k: "pdf", nome: "Leitor de PDF / documentos", re: /pdf|acrobat|(^|\.)reader(\.|$)|document.?reader|doc.?reader|docs.?reader|office.?reader|all.?reader|file.?reader|word.?reader|ebook.?reader/, forte: true },
-    { k: "propaganda", nome: "Tipo comum de app de propaganda", re: /flash.?light|lanterna|torch|qr.?(code|scan|reader)|barcode|wallpaper|papel.?de.?parede|launcher|vpn|proxy|weather|clima|ringtone|toque|keyboard.?theme|emoji.?keyboard|theme|downloader|video.?(player|download)|music.?(player|download)|mp3|browser|navegador|wifi|wi.?fi.?(master|key|password)|free.?(fire|diamond|coins|gift)|diamante|recarga|horoscop|signo|compass|bussola|magnifier|lupa|translator|tradutor|calculator|calculadora|step.?counter|pedometer|charging|carregamento|lock.?screen|app.?lock|hider|hide|vault|gallery.?vault|photo.?editor|beauty|face.?app|prank/, forte: false },
+    { k: "limpeza", nome: "App de limpeza / acelerador / economia de bateria", re: /clean|cleaner|junk|booster|boost|speed.?up|optimi[sz]|phone.?master|cpu.?cool|cooler|battery|bateria|power.?(saver|doctor|master)|ram.?(clean|boost)|memory.?clean|limpa|faxina|acelera/, forte: true },
+    { k: "antivirus", nome: "Antivírus / \"segurança\"", re: /antivirus|anti.?virus|virus|mobile.?security|total.?security|security.?master|safe.?security|max.?security|protector|defender/, forte: true },
+    { k: "lanterna", nome: "Lanterna", re: /flash.?light|lanterna|torch|led.?light/, forte: true },
+    { k: "qr", nome: "Leitor de QR Code", re: /qr.?(code|scan|reader)|qrcode|barcode|scanner.?qr/, forte: true },
+    { k: "pdf", nome: "Leitor de PDF / documentos", re: /pdf|(^|\.)reader(\.|$)|document.?reader|doc.?reader|docs.?reader|office.?reader|all.?reader|file.?reader|word.?reader/, forte: true },
+    // estes só pesam quando o app veio de fora da loja
+    { k: "propaganda", nome: "Tipo comum de app que vem de propaganda", re: /wallpaper|papel.?de.?parede|launcher|vpn|weather|clima|ringtone|keyboard.?theme|emoji.?keyboard|theme|downloader|video.?download|music.?download|mp3|wi.?fi.?(master|key|password)|free.?(fire|diamond|coins|gift)|diamante|recarga|horoscop|compass|magnifier|lock.?screen|charging|prank/, forte: false },
   ];
+
+  // Empresas grandes e conhecidas: vindo da loja oficial, nunca entram como suspeitas (clones vindos de fora continuam sendo pegos)
+  const EMPRESAS = /^(com\.(samsung|sec|google|android\.(vending|chrome)|facebook|instagram|whatsapp|meta|mercadolibre|mercadopago|microsoft|skype|linkedin|amazon|netflix|spotify|disney|hbo|globo|ubercab|uber|waze|zhiliaoapp|ss\.android|bytedance|twitter|x\.android|snapchat|pinterest|discord|shopee|einnovation|alibaba|aliexpress|adobe|dropbox|motorola|lenovo|xiaomi|miui|mi\.|huawei|hihonor|oppo|coloros|heytap|realme|oneplus|vivo|lge|lg|sony|nu|itau|picpay|c6bank|santander|bradesco|paypal|ifood|rappi|nubank|magazineluiza|luizalabs|americanas|b2w|kabum|olx|whatsapp\.w4b|zoom|cisco|teams|truecaller|waze|booking|airbnb|tripadvisor|duolingo|canva|cainiao|temu|shein|zzkko|sheinapp|nike|netshoes|claro|vivo\.|tim|oi)\.|com\.(itau|nu\.production|picpay|nubank|whatsapp|instagram\.android|zhiliaoapp\.musically)$|br\.com\.|br\.gov\.|org\.telegram\.|org\.mozilla\.|tv\.twitch\.|com\.opera\.)/;
 
   const PERM = {
     SMS: /android\.permission\.(READ_SMS|RECEIVE_SMS|SEND_SMS|RECEIVE_MMS|RECEIVE_WAP_PUSH)\b/,
@@ -132,7 +139,7 @@
   const origem = (inst) => !inst || INSTALADORES_MANUAIS.test(inst) ? "por arquivo APK" : ORIGENS[inst] || `por ${inst}`;
 
   // ---- avaliação de risco ----
-  // Devolve { nivel: "alto" | "medio" | "ok", motivos: [{t, nivel}], categoria, preMarcar }
+  // Devolve { nivel: "alto" | "medio" | "info" | "ok" | "confiavel", motivos: [{t, nivel}], categoria, preMarcar }
   function avaliar(app, ctx) {
     const p = app.pacote, pl = p.toLowerCase();
     const motivos = [];
@@ -147,52 +154,64 @@
     const acess = ctx.acessibilidade && ctx.acessibilidade.has(p);
     const notif = ctx.notificacoes && ctx.notificacoes.has(p);
     const sobrepoe = (ctx.sobrepor && ctx.sobrepor.has(p)) || tem(PERM.SOBREPOR);
-    const instala = (ctx.instalarApps && ctx.instalarApps.has(p));
+    const instala = ctx.instalarApps && ctx.instalarApps.has(p);
     const smsPadrao = ctx.smsPadrao === p;
-
-    if (foraDaLoja) add(`Instalado fora da loja (${origem(app.instalador)})`, "medio");
-
-    // clone de app conhecido
-    for (const [nome, re, oficiais] of IMITADOS) {
-      if (!re.test(pl) || oficiais.includes(p)) continue;
-      if (!foraDaLoja) break; // vindo da loja oficial com outro pacote é normal (ex: outros apps do mesmo banco)
-      add(`Se passa por ${nome}, mas não é o app oficial`, "alto");
-      break;
-    }
-    if (/^(com\.android|android)\./.test(pl) && foraDaLoja) add("Usa nome de app do sistema sem ser do sistema", "alto");
-
-    if (admin) add("É administrador do dispositivo (difícil de remover)", foraDaLoja ? "alto" : "medio");
-    if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", foraDaLoja ? "alto" : "medio");
-    if (oculto) add("Ícone escondido (não aparece na tela de apps)", "medio");
-    if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "medio");
-    if (notif) add("Lê todas as notificações", "medio");
-    if (instala) add("Tem permissão para instalar outros apps", foraDaLoja ? "alto" : "medio");
-    if (smsPadrao) add("Está como app padrão de SMS", "alto");
-    if (tem(PERM.SMS) && foraDaLoja) add("Lê ou envia SMS", "alto");
-    if (tem(PERM.BOOT) && (oculto || sobrepoe)) add("Liga sozinho quando o celular inicia", "medio");
-    if (tem(PERM.LIGACOES) && foraDaLoja) add("Acessa ligações", "medio");
-
-    // combinação típica de adware: escondido + sobrepõe + inicia sozinho
-    if (oculto && sobrepoe) add("Combinação típica de app de propaganda: escondido e abre por cima das telas", "alto");
-
+    const boot = tem(PERM.BOOT);
+    const empresa = !foraDaLoja && EMPRESAS.test(pl);
     let categoria = null;
-    for (const c of CATEGORIAS) if (c.re.test(pl)) { categoria = c; break; }
-    if (categoria) add(categoria.nome, "medio");
+    for (const c of CATEGORIAS) if (c.re.test(pl) && (c.forte || foraDaLoja)) { categoria = c; break; }
+    const base = { categoria: categoria && categoria.k, loja: loja || "", foraDaLoja, oculto, admin, acess, sobrepoe, instalado: info.instalado || "", versao: info.versao || "", empresa };
+    if (ctx.confiaveis && ctx.confiaveis.has(p)) return { ...base, nivel: "confiavel", motivos: [], preMarcar: false };
+    if (empresa) return { ...base, nivel: "ok", motivos: [], preMarcar: false };
+
+    if (!foraDaLoja) {
+      // Veio da loja oficial: só os tipos clássicos de adware são suspeitos; os acessos especiais só reforçam
+      if (!categoria) {
+        if (oculto && sobrepoe && boot) add("Escondido, abre por cima das telas e liga sozinho (padrão de app de propaganda)", "alto");
+        else return { ...base, nivel: "ok", motivos: [], preMarcar: false };
+      } else {
+        add(categoria.nome + " — tipo de app que mais mostra propaganda fora do app", "medio");
+        if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "alto");
+        if (oculto) add("Ícone escondido (não aparece na tela de apps)", "alto");
+        if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", "alto");
+        if (admin) add("É administrador do dispositivo (difícil de remover)", "alto");
+        if (notif) add("Lê todas as notificações", "medio");
+        if (boot && (sobrepoe || oculto)) add("Liga sozinho quando o celular inicia", "medio");
+      }
+    } else {
+      // Fora da loja: aqui os sinais valem mais
+      add(`Instalado fora da loja (${origem(app.instalador)})`, "medio");
+      for (const [nome, re, oficiais] of IMITADOS) {
+        if (!re.test(pl) || oficiais.includes(p)) continue;
+        add(`Se passa por ${nome}, mas não é o app oficial`, "alto");
+        break;
+      }
+      if (/^(com\.android|android)\./.test(pl)) add("Usa nome de app do sistema sem ser do sistema", "alto");
+      if (admin) add("É administrador do dispositivo (difícil de remover)", "alto");
+      if (acess) add("Tem acesso de Acessibilidade (consegue ler a tela e clicar sozinho)", "alto");
+      if (oculto) add("Ícone escondido (não aparece na tela de apps)", "medio");
+      if (sobrepoe) add("Pode aparecer por cima de outros apps (propagandas em tela cheia)", "medio");
+      if (notif) add("Lê todas as notificações", "medio");
+      if (instala) add("Tem permissão para instalar outros apps", "alto");
+      if (smsPadrao) add("Está como app padrão de SMS", "alto");
+      if (tem(PERM.SMS)) add("Lê ou envia SMS", "alto");
+      if (tem(PERM.LIGACOES)) add("Acessa ligações", "medio");
+      if (boot && (oculto || sobrepoe)) add("Liga sozinho quando o celular inicia", "medio");
+      if (oculto && sobrepoe) add("Combinação típica de app de propaganda: escondido e abre por cima das telas", "alto");
+      if (categoria) add(categoria.nome, "medio");
+    }
 
     const recente = info.instalado && ctx.hoje && (Date.parse(ctx.hoje) - Date.parse(info.instalado.slice(0, 10))) / 864e5 <= 7;
-    if (recente && motivos.length) add("Instalado nos últimos 7 dias", "medio");
+    if (recente) add("Instalado nos últimos 7 dias", "medio");
 
-    const nivel = motivos.some((m) => m.nivel === "alto") ? "alto" : motivos.some((m) => m.nivel === "medio") ? "medio" : "ok";
-    // "medio" só por estar fora da loja não é suspeito sozinho (muita gente instala APK de propósito)
-    const soForaDaLoja = nivel === "medio" && motivos.length === 1 && foraDaLoja;
-    const nivelFinal = soForaDaLoja ? "info" : nivel;
-    const preMarcar = !ctx.confiaveis?.has(p) && (nivelFinal === "alto" ||
-      (categoria && (categoria.forte || foraDaLoja || oculto || sobrepoe)));
-    return { nivel: ctx.confiaveis?.has(p) ? "confiavel" : nivelFinal, motivos, categoria: categoria && categoria.k, preMarcar: !!preMarcar,
-      loja: loja || "", foraDaLoja, oculto, admin, acess, sobrepoe, instalado: info.instalado || "", versao: info.versao || "" };
+    let nivel = motivos.some((m) => m.nivel === "alto") ? "alto" : "medio";
+    // fora da loja sem nenhum outro sinal: só informa (muita gente instala APK de propósito)
+    if (foraDaLoja && nivel === "medio" && motivos.filter((m) => !/^Instalado (fora da loja|nos últimos)/.test(m.t)).length === 0) nivel = "info";
+    const preMarcar = nivel === "alto" || (nivel === "medio" && !!categoria);
+    return { ...base, nivel, motivos, preMarcar };
   }
 
-  const API = { LOJAS, CATEGORIAS, lerPacotes, lerListaSimples, lerComIcone, lerComponentes, lerAdmins, lerDumpsys, lerArmazenamento, lerFoco, nomeAmigavel, avaliar };
+  const API = { LOJAS, CATEGORIAS, EMPRESAS, lerPacotes, lerListaSimples, lerComIcone, lerComponentes, lerAdmins, lerDumpsys, lerArmazenamento, lerFoco, nomeAmigavel, avaliar };
   raiz.Regras = API;
   if (typeof module !== "undefined") module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
