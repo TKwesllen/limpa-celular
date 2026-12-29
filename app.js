@@ -246,7 +246,7 @@
       st.apps = lista.map((a) => ({ ...a, nome: R.nomeAmigavel(a.pacote), desativado: st.desativados.has(a.pacote), ...R.avaliar(a, ctx) }))
         .sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
       st.marcados = new Set(st.apps.filter((a) => a.preMarcar).map((a) => a.pacote));
-      st.filtro = "suspeitos"; st.baseConsultada = null; st.foco = null; st.ultimoCache = null; st.relatorioSalvo = null;
+      st.filtro = "suspeitos"; st.baseConsultada = null; st.foco = null; st.ultimoCache = null; st.relatorioSalvo = null; st.busca = "";
       if (st.inicio && st.inicio.totalApps === null) { st.inicio.totalApps = st.apps.length; st.inicio.suspeitos = suspeitos().length; }
       await salvarVarredura();
       aviso(`Varredura concluída: ${st.apps.length} apps instalados`);
@@ -828,6 +828,9 @@
     $app.querySelectorAll("[data-detalhes]").forEach((b) => (b.onclick = () => { const p = b.dataset.detalhes; if (st.abertos.has(p)) st.abertos.delete(p); else { st.abertos.add(p); st.foco = "detalhes"; } desenhar(); }));
     $app.querySelectorAll("[data-abrir-info]").forEach((b) => (b.onclick = () => abrirInfoNoCelular(b.dataset.abrirInfo)));
     $app.querySelectorAll("[data-ir]").forEach((b) => (b.onclick = () => { st.filtro = "todos"; desenhar(); document.querySelector(`[data-app="${b.dataset.ir}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }));
+    const ib = document.getElementById("inpBusca");
+    if (ib && !ib.dataset.ok) { ib.dataset.ok = "1"; ib.oninput = () => { st.busca = ib.value; atualizarListaApps(); }; }
+    on("btnBuscarTodos", () => { st.filtro = "todos"; desenhar(); const i = document.getElementById("inpBusca"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } });
     on("btnMarcarTodos", () => { visiveis().forEach((a) => st.marcados.add(a.pacote)); desenhar(); });
     on("btnDesmarcar", () => { st.marcados.clear(); desenhar(); });
   }
@@ -837,15 +840,32 @@
     el.querySelector("b").textContent = `${n} ${n === 1 ? "selecionado" : "selecionados"}`;
     el.querySelectorAll("button.btn").forEach((b) => (b.disabled = !n || st.ocupado));
   }
-  function visiveis() {
+  const semAcento = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  function porFiltro() {
     if (st.filtro === "suspeitos") return suspeitos();
     if (st.filtro === "desativados") return st.apps.filter((a) => a.desativado);
     return st.apps;
   }
+  function visiveis() {
+    const b = semAcento(st.busca).trim();
+    const l = porFiltro();
+    return b ? l.filter((a) => semAcento(a.nome).includes(b) || semAcento(a.pacote).includes(b)) : l;
+  }
+  function appsListaHtml() {
+    const lista = visiveis();
+    if (lista.length) return lista.map(appHtml).join("");
+    if (st.busca && st.filtro !== "todos") return `<p class="nota">Nenhum app com “${esc(st.busca)}” nesta lista. <button class="link" id="btnBuscarTodos">Procurar em Todos</button></p>`;
+    if (st.busca) return `<p class="nota">Nenhum app instalado com “${esc(st.busca)}”.</p>`;
+    return `<p class="nota">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado." : "Nada aqui."}</p>`;
+  }
+  function atualizarListaApps() {
+    const el = document.getElementById("listaApps"); if (!el) return;
+    el.innerHTML = appsListaHtml();
+    ligar();
+  }
   const NIVEL = { alto: ["Perigoso", "alto"], medio: ["Suspeito", "medio"], info: ["Fora da loja", "info"], ok: ["OK", "ok"], confiavel: ["Você confia", "ok"] };
   function listaHtml() {
     const s = suspeitos(), alto = s.filter((a) => a.nivel === "alto").length;
-    const lista = visiveis();
     const n = st.marcados.size;
     const B = st.baseConsultada;
     const remover = (pri) => `<button class="btn pequeno ${pri ? "perigo-cheio" : "perigo"}" id="btnRemover" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Remover</button>`;
@@ -869,8 +889,9 @@
       <button class="btn largo" id="btnBase" ${st.ocupado ? "disabled" : ""}>${ic("scan-line")}${B ? "Consultar de novo" : "Consultar base de vírus"}</button>
       <div class="barra-sel" id="barraAcao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
         <div class="dir">${cfgAtual().acaoPadrao === "remover" ? desativar(false) + remover(true) : remover(false) + desativar(true)}</div></div>
+      <div class="busca">${ic("search")}<input id="inpBusca" type="search" placeholder="Pesquisar app pelo nome ou pacote" value="${esc(st.busca || "")}" autocomplete="off" aria-label="Pesquisar app"></div>
       <div class="sel-rapida"><button class="link" id="btnMarcarTodos">Marcar todos</button><button class="link" id="btnDesmarcar">Desmarcar todos</button></div>
-      <div class="apps">${lista.length ? lista.map(appHtml).join("") : `<p class="nota">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado." : "Nada aqui."}</p>`}</div>
+      <div class="apps" id="listaApps">${appsListaHtml()}</div>
     </section>`;
   }
   function appHtml(a) {

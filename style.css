@@ -235,6 +235,12 @@ html.claro .seg button { background: var(--cartao); }
 .barra-sel { display: flex; align-items: center; gap: 10px; margin: 10px 0 6px; flex-wrap: wrap; }
 .barra-sel > b { flex: 1; font-weight: 600; }
 .barra-sel .dir { display: flex; gap: 6px; }
+.busca { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 12px; margin: 12px 0 4px; border: 1px solid var(--borda); border-radius: var(--raio-p); background: var(--fundo); }
+html.claro .busca { background: var(--cartao); }
+.busca:focus-within { border-color: var(--roxo); }
+.busca .ic { width: 17px; height: 17px; color: var(--suave); }
+.busca input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; }
+.busca input::placeholder { color: var(--suave); }
 .sel-rapida { display: flex; gap: 22px; margin: 6px 0 10px; }
 .apps { display: flex; flex-direction: column; gap: 9px; }
 .app { background: var(--cartao-2); border: 1px solid var(--linha); border-radius: 12px; padding: 12px 10px 10px 13px; }
