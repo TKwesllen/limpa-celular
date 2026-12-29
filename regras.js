@@ -19,6 +19,10 @@
     "com.transsion.phonemaster": "Transsion",
   };
   const INSTALADORES_MANUAIS = /packageinstaller|^null$|^$/;
+  // Apps oficiais do fabricante que instalam complementos (ex: Galaxy Wearable instala o app dos Galaxy Buds)
+  const INSTALADOR_OFICIAL = /^(com\.samsung\.|com\.sec\.|com\.google\.android\.(?!packageinstaller)|com\.miui\.|com\.xiaomi\.|com\.huawei\.|com\.hihonor\.|com\.oppo\.|com\.heytap\.|com\.coloros\.|com\.vivo\.|com\.motorola\.|com\.lge\.|com\.oneplus\.|com\.sonymobile\.)/;
+  // Pacotes com o prefixo do fabricante: no máximo "suspeito" (só um clone óbvio passa disso)
+  const FABRICANTE = /^(com\.samsung|com\.sec|com\.google|com\.android\.(vending|chrome)|com\.miui|com\.xiaomi|com\.huawei|com\.hihonor|com\.oppo|com\.heytap|com\.coloros|com\.vivo|com\.motorola|com\.lge|com\.oneplus|com\.sonymobile)\./;
 
   // Apps oficiais que golpistas costumam imitar: se o nome do pacote lembra um deles mas não é o oficial
   // e veio de fora da loja, é clone.
@@ -147,7 +151,8 @@
     const info = (ctx.dumps && ctx.dumps[p]) || { perms: new Set() };
     // App que veio instalado de fábrica: sem instalador e com a data padrão das imagens de fábrica (2008/2009)
     const deFabrica = !app.instalador && /^(19|200)\d|^2009/.test(info.instalado || "");
-    const loja = LOJAS[app.instalador] || (deFabrica ? "Veio de fábrica" : "");
+    const loja = LOJAS[app.instalador] || (deFabrica ? "Veio de fábrica" : "") ||
+      (INSTALADOR_OFICIAL.test(app.instalador || "") ? `Instalado por app oficial do fabricante (${app.instalador})` : "");
     const foraDaLoja = !loja;
     const perms = [...(info.perms || [])].join(" ");
     const tem = (re) => re.test(perms);
@@ -207,6 +212,7 @@
     if (recente) add("Instalado nos últimos 7 dias", "medio");
 
     let nivel = motivos.some((m) => m.nivel === "alto") ? "alto" : "medio";
+    if (nivel === "alto" && FABRICANTE.test(pl) && !motivos.some((m) => /^Se passa por/.test(m.t))) nivel = "medio";
     // fora da loja sem nenhum outro sinal: só informa (muita gente instala APK de propósito)
     if (foraDaLoja && nivel === "medio" && motivos.filter((m) => !/^Instalado (fora da loja|nos últimos)/.test(m.t)).length === 0) nivel = "info";
     const preMarcar = nivel === "alto" || (nivel === "medio" && !!categoria);
