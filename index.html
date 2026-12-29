@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://qldgudxaixzzhlxkdxdw.supabase.co wss://qldgudxaixzzhlxkdxdw.supabase.co; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0B1220">
+  <title>Limpa Celular</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca"><span class="logo" id="logo"></span><b>Limpa Celular</b></div>
+    <button class="btn-icone" id="btnSair" hidden aria-label="Sair"></button>
+  </header>
+  <main id="app"></main>
+  <div id="aviso" class="aviso" hidden role="status"></div>
+  <script src="lib-supabase-2.120.1.js"></script>
+  <script src="config.js?v=1"></script>
+  <script src="icones.js?v=1"></script>
+  <script src="adb.js?v=1"></script>
+  <script src="regras.js?v=1"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>

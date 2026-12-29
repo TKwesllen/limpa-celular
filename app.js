@@ -1,0 +1,410 @@
+/* Limpa Celular — varre, mostra os suspeitos e limpa um Android ligado por cabo USB (ADB pelo navegador) */
+(function () {
+  "use strict";
+  const cfg = window.APP_CONFIG || {};
+  const R = window.Regras, ICONES = window.ICONES || {};
+  const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY);
+  const $app = document.getElementById("app");
+
+  // ---------------- utilitários ----------------
+  const ic = (n, c = "") => `<svg class="ic ${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONES[n] || ""}</svg>`;
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const gb = (kb) => (kb / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " GB";
+  const mb = (kb) => Math.round(kb / 1024).toLocaleString("pt-BR") + " MB";
+  const PACOTE_OK = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+  const dataBR = (s) => { const [a, m, d] = String(s).slice(0, 10).split("-"); return d ? `${d}/${m}/${a}` : ""; };
+  let avisoT;
+  function aviso(msg, ruim) {
+    const el = document.getElementById("aviso");
+    el.textContent = msg; el.className = "aviso" + (ruim ? " ruim" : ""); el.hidden = false;
+    clearTimeout(avisoT); avisoT = setTimeout(() => (el.hidden = true), ruim ? 6000 : 2600);
+  }
+  function checar({ error }, oque) { if (error) { console.error(error); aviso(`Erro ao ${oque}: ${error.message}`, true); throw error; } }
+  document.getElementById("logo").innerHTML = ic("shield-check");
+
+  const st = {
+    user: null, cel: null, info: null, armaz: null, apps: [], filtro: "suspeitos", marcados: new Set(),
+    confiaveis: new Set(), historico: [], varreduraId: null, acoes: [], ocupado: false, progresso: null, homes: new Set(),
+    acessRaw: "", desativados: new Set(), flagra: null,
+  };
+
+  // ---------------- login (mesma conta dos outros apps) ----------------
+  async function iniciar() {
+    const { data } = await sb.auth.getSession();
+    st.user = data.session ? data.session.user : null;
+    if (!st.user) return telaLogin();
+    document.getElementById("btnSair").hidden = false;
+    document.getElementById("btnSair").innerHTML = ic("log-out");
+    await Promise.all([carregarConfiaveis(), carregarHistorico()]);
+    desenhar();
+  }
+  document.getElementById("btnSair").onclick = async () => {
+    if (st.cel) await desconectar();
+    await sb.auth.signOut(); location.reload();
+  };
+  function telaLogin() {
+    $app.innerHTML = `<section class="cartao login">
+      <span class="selo-grande">${ic("shield-check")}</span>
+      <h1>Limpa Celular</h1><p class="suave">Entre com a mesma conta dos seus outros apps.</p>
+      <form id="formLogin">
+        <label class="campo">${ic("mail")}<input name="email" type="email" autocomplete="username" placeholder="E-mail" required></label>
+        <label class="campo">${ic("lock")}<input name="senha" type="password" autocomplete="current-password" placeholder="Senha" required></label>
+        <button class="btn primario largo" type="submit">Entrar</button>
+      </form></section>`;
+    document.getElementById("formLogin").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = e.target, btn = f.querySelector("button"); btn.disabled = true;
+      const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.senha.value });
+      if (error) { btn.disabled = false; return aviso("E-mail ou senha incorretos", true); }
+      iniciar();
+    };
+  }
+  async function carregarConfiaveis() {
+    const r = await sb.from("limpeza_confiaveis").select("pacote");
+    checar(r, "carregar os apps confiáveis");
+    st.confiaveis = new Set(r.data.map((x) => x.pacote));
+  }
+  async function carregarHistorico() {
+    const r = await sb.from("limpeza_varreduras").select("id,aparelho,android,resumo,criado_em").order("criado_em", { ascending: false }).limit(15);
+    checar(r, "carregar o histórico");
+    st.historico = r.data;
+  }
+
+  // ---------------- celular ----------------
+  const sh = async (cmd) => (st.cel ? await st.cel.shell(cmd) : "");
+  async function conectar() {
+    if (!window.LimpaADB || !window.LimpaADB.suportado) return aviso("Este navegador não tem WebUSB. Use o Chrome ou o Edge.", true);
+    st.ocupado = true; st.progresso = { t: "Escolha o celular na janela do navegador…" }; desenhar();
+    try {
+      const cel = await window.LimpaADB.conectar(() => { st.progresso = { t: "Olhe o celular: toque em “Permitir” na pergunta de depuração USB (marque “Sempre permitir deste computador”)." }; desenhar(); });
+      if (!cel) { st.ocupado = false; st.progresso = null; return desenhar(); }
+      st.cel = cel;
+      cel.desconectado.then(() => { if (st.cel === cel) { st.cel = null; st.info = null; aviso("Celular desconectado", true); desenhar(); } });
+      const info = (await sh("getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk")).trim().split(/\r?\n/);
+      st.info = { fabricante: info[0] || "", modelo: info[1] || "", android: info[2] || "", sdk: Number(info[3]) || 0 };
+      st.armaz = R.lerArmazenamento(await sh("df -k /data"));
+      st.apps = []; st.marcados = new Set(); st.varreduraId = null; st.acoes = []; st.flagra = null;
+      aviso("Celular conectado");
+    } catch (e) {
+      console.error(e);
+      const m = String(e && e.message || e);
+      if (m === "OCUPADO") aviso("O celular está ocupado por outro programa. Feche o ADB do computador (adb kill-server) e tente de novo.", true);
+      else if (/No device selected|NotFoundError/i.test(m)) { /* cancelou */ }
+      else aviso("Não consegui conectar: " + m, true);
+    }
+    st.ocupado = false; st.progresso = null; desenhar();
+  }
+  async function desconectar() {
+    try { await st.cel.fechar(); } catch (e) { /* já caiu */ }
+    st.cel = null; st.info = null; st.apps = []; desenhar();
+  }
+
+  // ---------------- varredura ----------------
+  async function varrer() {
+    if (!st.cel || st.ocupado) return;
+    st.ocupado = true;
+    const passo = (t, p) => { st.progresso = { t, p }; desenharProgresso(); };
+    try {
+      passo("Listando os apps instalados…", 5);
+      const lista = R.lerPacotes(await sh("pm list packages -f -i -U -3")).filter((a) => PACOTE_OK.test(a.pacote));
+      passo("Vendo quais apps têm ícone na tela…", 12);
+      const comIcone = R.lerComIcone(await sh("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null"));
+      const homes = R.lerComIcone(await sh("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null"));
+      st.homes = homes;
+      passo("Conferindo acessos especiais (acessibilidade, administrador, sobreposição)…", 18);
+      st.acessRaw = (await sh("settings get secure enabled_accessibility_services")).trim();
+      const ctx = {
+        comIcone,
+        acessibilidade: R.lerComponentes(st.acessRaw === "null" ? "" : st.acessRaw),
+        notificacoes: R.lerComponentes((await sh("settings get secure enabled_notification_listeners")).trim()),
+        admins: R.lerAdmins(await sh("dumpsys device_policy 2>/dev/null | grep ComponentInfo")),
+        sobrepor: new Set(R.lerListaSimples(await sh("cmd appops query-op --user 0 SYSTEM_ALERT_WINDOW allow 2>/dev/null"))),
+        instalarApps: new Set(R.lerListaSimples(await sh("cmd appops query-op --user 0 REQUEST_INSTALL_PACKAGES allow 2>/dev/null"))),
+        smsPadrao: (await sh("settings get secure sms_default_application")).trim(),
+        confiaveis: st.confiaveis, hoje: new Date().toISOString().slice(0, 10), dumps: {},
+      };
+      st.desativados = new Set(R.lerListaSimples(await sh("pm list packages -d -3")));
+      // permissões e datas, em lotes (mostra o progresso)
+      const LOTE = 12;
+      for (let i = 0; i < lista.length; i += LOTE) {
+        const parte = lista.slice(i, i + LOTE).map((a) => a.pacote);
+        passo(`Lendo permissões dos apps… ${Math.min(i + LOTE, lista.length)} de ${lista.length}`, 20 + Math.round((75 * i) / Math.max(1, lista.length)));
+        const cmd = `for p in ${parte.join(" ")}; do echo "@@PKG $p"; dumpsys package $p | grep -E "firstInstallTime|lastUpdateTime|versionName|granted=true|android.permission.(SYSTEM_ALERT_WINDOW|REQUEST_INSTALL_PACKAGES|QUERY_ALL_PACKAGES)$"; done`;
+        Object.assign(ctx.dumps, R.lerDumpsys(await sh(cmd)));
+      }
+      passo("Avaliando…", 97);
+      st.ctx = ctx;
+      st.apps = lista.map((a) => ({ ...a, nome: R.nomeAmigavel(a.pacote), desativado: st.desativados.has(a.pacote), ...R.avaliar(a, ctx) }))
+        .sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
+      st.marcados = new Set(st.apps.filter((a) => a.preMarcar).map((a) => a.pacote));
+      st.filtro = "suspeitos";
+      await salvarVarredura();
+      aviso(`Varredura concluída: ${st.apps.length} apps instalados`);
+    } catch (e) { console.error(e); aviso("A varredura parou: " + (e.message || e), true); }
+    st.ocupado = false; st.progresso = null; desenhar();
+  }
+  const ordemNivel = (n) => ({ alto: 0, medio: 1, info: 2, ok: 3, confiavel: 4 }[n] ?? 5);
+  const suspeitos = () => st.apps.filter((a) => a.nivel === "alto" || a.nivel === "medio");
+
+  async function chaveAparelho() {
+    const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("limpa:" + st.cel.serial));
+    return [...new Uint8Array(b)].slice(0, 8).map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  function resumoAtual() {
+    const s = suspeitos();
+    return {
+      total: st.apps.length, alto: s.filter((a) => a.nivel === "alto").length, medio: s.filter((a) => a.nivel === "medio").length,
+      livre_kb: st.armaz ? st.armaz.livreKb : null,
+      suspeitos: s.slice(0, 150).map((a) => ({ p: a.pacote, n: a.nivel, m: a.motivos.map((x) => x.t).slice(0, 6) })),
+      acoes: st.acoes.slice(-200),
+    };
+  }
+  async function salvarVarredura() {
+    try {
+      const dados = { aparelho: `${st.info.fabricante} ${st.info.modelo}`.trim().slice(0, 120), android: String(st.info.android).slice(0, 20), chave: await chaveAparelho(), resumo: resumoAtual() };
+      const r = await sb.from("limpeza_varreduras").insert(dados).select("id"); checar(r, "salvar a varredura");
+      st.varreduraId = r.data[0].id;
+      carregarHistorico().then(desenharHistorico).catch(() => {});
+    } catch (e) { /* aviso já mostrado; a varredura continua valendo na tela */ }
+  }
+  async function registrarAcao(a) {
+    st.acoes.push({ ...a, em: new Date().toISOString() });
+    if (!st.varreduraId) return;
+    try {
+      checar(await sb.from("limpeza_varreduras").update({ resumo: resumoAtual() }).eq("id", st.varreduraId), "salvar o histórico");
+      carregarHistorico().then(desenharHistorico).catch(() => {});
+    } catch (e) { /* segue */ }
+  }
+
+  // ---------------- ações ----------------
+  async function limparCache() {
+    if (!st.cel || st.ocupado) return;
+    st.ocupado = true; st.progresso = { t: "Limpando o cache de todos os apps…" }; desenhar();
+    try {
+      const antes = R.lerArmazenamento(await sh("df -k /data"));
+      await sh("pm trim-caches 999999999999");
+      const depois = R.lerArmazenamento(await sh("df -k /data"));
+      st.armaz = depois;
+      const liberado = antes && depois ? Math.max(0, depois.livreKb - antes.livreKb) : 0;
+      await registrarAcao({ acao: "cache", liberado_kb: liberado });
+      aviso(liberado > 1024 ? `Cache limpo: ${mb(liberado)} liberados` : "Cache limpo (não havia muito acumulado)");
+    } catch (e) { aviso("Não consegui limpar o cache: " + (e.message || e), true); }
+    st.ocupado = false; st.progresso = null; desenhar();
+  }
+  async function tirarAcessos(p) {
+    // tira acessibilidade e sobreposição antes de mexer no app (assim ele não consegue se proteger)
+    if (st.acessRaw && st.acessRaw !== "null" && st.acessRaw.includes(p + "/")) {
+      const resto = st.acessRaw.split(":").filter((c) => c && !c.startsWith(p + "/")).join(":");
+      await sh(resto ? `settings put secure enabled_accessibility_services '${resto.replace(/'/g, "")}'` : "settings delete secure enabled_accessibility_services");
+      st.acessRaw = resto;
+    }
+    await sh(`cmd appops set ${p} SYSTEM_ALERT_WINDOW deny 2>/dev/null; cmd appops set ${p} REQUEST_INSTALL_PACKAGES deny 2>/dev/null; am force-stop ${p}`);
+  }
+  async function agir(tipo) {
+    const alvos = st.apps.filter((a) => st.marcados.has(a.pacote));
+    if (!alvos.length || st.ocupado) return;
+    const verbo = tipo === "remover" ? "Remover" : "Desativar";
+    const extra = tipo === "remover" ? "Os apps e os dados deles serão apagados do celular. Não dá para desfazer (só instalando de novo)." : "Os apps param de funcionar e somem da tela, mas dá para reativar depois.";
+    if (!confirm(`${verbo} ${alvos.length} ${alvos.length === 1 ? "app" : "apps"}?\n\n${alvos.slice(0, 12).map((a) => "• " + a.nome + " (" + a.pacote + ")").join("\n")}${alvos.length > 12 ? "\n…" : ""}\n\n${extra}`)) return;
+    st.ocupado = true;
+    const res = { ok: [], admin: [], falha: [] };
+    for (let i = 0; i < alvos.length; i++) {
+      const a = alvos[i], p = a.pacote;
+      if (!PACOTE_OK.test(p)) continue;
+      st.progresso = { t: `${verbo === "Remover" ? "Removendo" : "Desativando"} ${a.nome}… (${i + 1} de ${alvos.length})`, p: Math.round((100 * i) / alvos.length) }; desenharProgresso();
+      try {
+        await tirarAcessos(p);
+        let out = tipo === "remover" ? await sh(`pm uninstall ${p}`) : await sh(`pm disable-user --user 0 ${p}`);
+        let ok = tipo === "remover" ? /Success/i.test(out) : /disabled/i.test(out);
+        if (!ok && tipo === "remover" && !/DEVICE_POLICY|device admin/i.test(out)) { out = await sh(`pm uninstall --user 0 ${p}`); ok = /Success/i.test(out); }
+        if (ok) {
+          res.ok.push(a);
+          if (tipo === "remover") { st.apps = st.apps.filter((x) => x.pacote !== p); }
+          else { a.desativado = true; st.desativados.add(p); }
+          st.marcados.delete(p);
+          await registrarAcao({ acao: tipo, p });
+        } else if (/DEVICE_POLICY|device admin|DeviceAdmin/i.test(out) || a.admin) res.admin.push(a);
+        else res.falha.push({ a, out: out.trim().slice(0, 120) });
+      } catch (e) { res.falha.push({ a, out: String(e.message || e) }); }
+    }
+    st.ocupado = false; st.progresso = null; st.resultado = { tipo, ...res };
+    desenhar();
+  }
+  async function reativar(p) {
+    if (!PACOTE_OK.test(p)) return;
+    const out = await sh(`pm enable ${p}`);
+    if (/enabled/i.test(out)) {
+      const a = st.apps.find((x) => x.pacote === p); if (a) a.desativado = false;
+      st.desativados.delete(p); await registrarAcao({ acao: "reativar", p }); aviso("App reativado"); desenhar();
+    } else aviso("Não consegui reativar: " + out.trim().slice(0, 100), true);
+  }
+  async function abrirAdmins() {
+    // abre no celular a tela onde se tira o "administrador do dispositivo" (o nome muda entre marcas)
+    const out = await sh("am start -n com.android.settings/.DeviceAdminSettings 2>&1 || true");
+    if (/Error|does not exist|unable/i.test(out)) await sh("am start -a android.settings.SECURITY_SETTINGS");
+    aviso("Abri a tela no celular: desmarque o app em “Apps de administração do dispositivo” e depois remova de novo.");
+  }
+  async function alternarConfio(p) {
+    try {
+      if (st.confiaveis.has(p)) { checar(await sb.from("limpeza_confiaveis").delete().eq("pacote", p), "salvar"); st.confiaveis.delete(p); }
+      else { checar(await sb.from("limpeza_confiaveis").insert({ pacote: p }), "salvar"); st.confiaveis.add(p); st.marcados.delete(p); }
+      if (st.ctx) st.apps = st.apps.map((a) => a.pacote === p ? { ...a, ...R.avaliar(a, st.ctx) } : a);
+      desenhar();
+    } catch (e) { /* aviso */ }
+  }
+  async function pegarNoFlagra() {
+    if (!st.cel || st.ocupado) return;
+    try {
+      const txt = await sh(`dumpsys window 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp"; dumpsys activity activities 2>/dev/null | grep -E "ResumedActivity" | head -3; dumpsys activity recents 2>/dev/null | grep -E "realActivity" | head -6`);
+      const pacs = R.lerFoco(txt).filter((p) => !st.homes.has(p) && p !== "com.android.systemui");
+      st.flagra = { em: new Date(), pacs };
+      desenhar();
+      document.getElementById("cardFlagra")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch (e) { aviso("Não consegui ler a tela: " + (e.message || e), true); }
+  }
+
+  // ---------------- tela ----------------
+  function desenharProgresso() {
+    const el = document.getElementById("progresso");
+    if (!el) return desenhar();
+    el.innerHTML = progressoHtml();
+  }
+  const progressoHtml = () => st.progresso ? `<div class="progresso">${ic("loader", "gira")}<span>${esc(st.progresso.t)}</span>
+      ${st.progresso.p !== undefined ? `<div class="barra"><i style="width:${st.progresso.p}%"></i></div>` : ""}</div>` : "";
+
+  function desenhar() {
+    if (!st.user) return;
+    const semUsb = !(window.LimpaADB && window.LimpaADB.suportado);
+    $app.innerHTML = `
+      ${!st.cel ? `
+      <section class="cartao destaque">
+        <div class="cab">${ic("usb")}<h2>Conectar o celular</h2></div>
+        ${semUsb ? `<p class="alerta">${ic("triangle-alert")}Este navegador não consegue usar o cabo USB. Abra este site no <b>Chrome</b> ou no <b>Edge</b> (no PC ou no Android).</p>` : ""}
+        <ol class="passos">
+          <li>No celular que vai ser limpo: <b>Configurações → Sobre o telefone → Informações do software</b> e toque <b>7 vezes</b> em <b>Número da versão</b> (ativa as Opções do desenvolvedor).</li>
+          <li>Em <b>Configurações → Opções do desenvolvedor</b>, ligue a <b>Depuração USB</b>.</li>
+          <li>Ligue o cabo: no PC, cabo USB comum; em outro celular, cabo ou adaptador <b>OTG</b>. Deixe a tela do celular desbloqueada.</li>
+          <li>Toque em <b>Conectar</b>, escolha o aparelho e, no celular, toque em <b>Permitir</b>.</li>
+        </ol>
+        <button class="btn primario largo grande" id="btnConectar" ${semUsb || st.ocupado ? "disabled" : ""}>${ic("plug")}Conectar celular</button>
+        <p class="nota">No PC com Windows, se não aparecer o celular: feche programas que usam o celular (ex.: ADB, Android Studio, Samsung Smart Switch). Um celular não consegue varrer a si mesmo — use o PC ou um segundo celular.</p>
+        <div id="progresso">${progressoHtml()}</div>
+      </section>` : `
+      <section class="cartao aparelho">
+        <div class="ap-topo"><span class="selo-grande">${ic("smartphone")}</span>
+          <div><b>${esc(st.info.fabricante)} ${esc(st.info.modelo)}</b><small>Android ${esc(st.info.android)}${st.armaz ? ` · ${gb(st.armaz.livreKb)} livres de ${gb(st.armaz.totalKb)}` : ""}</small></div>
+          <button class="btn-icone" id="btnDesc" aria-label="Desconectar" title="Desconectar">${ic("unplug")}</button></div>
+        ${st.armaz ? `<div class="barra armaz"><i style="width:${Math.round(100 * st.armaz.usadoKb / st.armaz.totalKb)}%"></i></div>` : ""}
+        <div class="acoes-grade">
+          <button class="btn primario" id="btnVarrer" ${st.ocupado ? "disabled" : ""}>${ic("search")}${st.apps.length ? "Varrer de novo" : "Varrer o celular"}</button>
+          <button class="btn" id="btnCache" ${st.ocupado ? "disabled" : ""}>${ic("sparkles")}Limpar cache</button>
+          <button class="btn" id="btnFlagra" ${st.ocupado ? "disabled" : ""} title="Use quando uma propaganda aparecer do nada">${ic("crosshair")}Pegar no flagra</button>
+        </div>
+        <div id="progresso">${progressoHtml()}</div>
+      </section>
+      ${st.flagra ? flagraHtml() : ""}
+      ${st.resultado ? resultadoHtml() : ""}
+      ${st.apps.length ? listaHtml() : ""}`}
+      <section class="cartao" id="historico">${historicoHtml()}</section>`;
+    ligar();
+  }
+  function ligar() {
+    const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    on("btnConectar", conectar); on("btnDesc", desconectar); on("btnVarrer", varrer); on("btnCache", limparCache); on("btnFlagra", pegarNoFlagra);
+    on("btnRemover", () => agir("remover")); on("btnDesativar", () => agir("desativar")); on("btnAdmins", abrirAdmins);
+    on("btnFecharRes", () => { st.resultado = null; desenhar(); });
+    on("btnFecharFlagra", () => { st.flagra = null; desenhar(); });
+    $app.querySelectorAll("[data-filtro]").forEach((b) => (b.onclick = () => { st.filtro = b.dataset.filtro; desenhar(); }));
+    $app.querySelectorAll("[data-marcar]").forEach((cx) => (cx.onchange = () => { cx.checked ? st.marcados.add(cx.dataset.marcar) : st.marcados.delete(cx.dataset.marcar); atualizarBarra(); }));
+    $app.querySelectorAll("[data-confio]").forEach((b) => (b.onclick = () => alternarConfio(b.dataset.confio)));
+    $app.querySelectorAll("[data-reativar]").forEach((b) => (b.onclick = () => reativar(b.dataset.reativar)));
+    $app.querySelectorAll("[data-ir]").forEach((b) => (b.onclick = () => { st.filtro = "todos"; desenhar(); document.querySelector(`[data-app="${b.dataset.ir}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }));
+    on("btnMarcarTodos", () => { visiveis().forEach((a) => st.marcados.add(a.pacote)); desenhar(); });
+    on("btnDesmarcar", () => { st.marcados.clear(); desenhar(); });
+  }
+  function atualizarBarra() {
+    const n = st.marcados.size, el = document.getElementById("barraAcao");
+    if (!el) return;
+    el.querySelector("b").textContent = `${n} ${n === 1 ? "selecionado" : "selecionados"}`;
+    el.querySelectorAll("button.btn").forEach((b) => (b.disabled = !n || st.ocupado));
+  }
+  function visiveis() {
+    if (st.filtro === "suspeitos") return suspeitos();
+    if (st.filtro === "desativados") return st.apps.filter((a) => a.desativado);
+    return st.apps;
+  }
+  const NIVEL = { alto: ["Perigoso", "alto"], medio: ["Suspeito", "medio"], info: ["Fora da loja", "info"], ok: ["OK", "ok"], confiavel: ["Você confia", "ok"] };
+  function listaHtml() {
+    const s = suspeitos(), alto = s.filter((a) => a.nivel === "alto").length;
+    const lista = visiveis();
+    const n = st.marcados.size;
+    return `<section class="cartao">
+      <div class="resumo">
+        <div class="kpi alto"><b>${alto}</b><small>perigosos</small></div>
+        <div class="kpi medio"><b>${s.length - alto}</b><small>suspeitos</small></div>
+        <div class="kpi"><b>${st.apps.length}</b><small>apps instalados</small></div>
+      </div>
+      <div class="filtros">
+        <button data-filtro="suspeitos" class="${st.filtro === "suspeitos" ? "ativo" : ""}">Suspeitos (${s.length})</button>
+        <button data-filtro="todos" class="${st.filtro === "todos" ? "ativo" : ""}">Todos (${st.apps.length})</button>
+        ${st.desativados.size ? `<button data-filtro="desativados" class="${st.filtro === "desativados" ? "ativo" : ""}">Desativados (${st.apps.filter((a) => a.desativado).length})</button>` : ""}
+      </div>
+      <p class="nota">Já vêm marcados os perigosos e os de limpeza, antivírus, PDF e propaganda. <b>Desmarque o que você instalou de propósito</b> — ou toque em “Confio” para ele não aparecer mais como suspeito.</p>
+      <div class="sel-rapida"><button class="link" id="btnMarcarTodos">Marcar todos da lista</button><button class="link" id="btnDesmarcar">Desmarcar todos</button></div>
+      <div class="apps">${lista.length ? lista.map(appHtml).join("") : `<p class="vazio">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado 🎉" : "Nada aqui."}</p>`}</div>
+      <div class="barra-acao" id="barraAcao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
+        <button class="btn" id="btnDesativar" ${!n || st.ocupado ? "disabled" : ""}>${ic("ban")}Desativar</button>
+        <button class="btn perigo" id="btnRemover" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Remover</button></div>
+    </section>`;
+  }
+  function appHtml(a) {
+    const [rot, cls] = NIVEL[a.nivel] || NIVEL.ok;
+    return `<div class="app ${cls}" data-app="${esc(a.pacote)}">
+      <label class="marca-app"><input type="checkbox" data-marcar="${esc(a.pacote)}" ${st.marcados.has(a.pacote) ? "checked" : ""} aria-label="Selecionar ${esc(a.nome)}"><i></i></label>
+      <div class="app-txt">
+        <div class="app-nome"><b>${esc(a.nome)}</b><span class="nivel ${cls}">${rot}</span>${a.desativado ? `<span class="nivel info">Desativado</span>` : ""}</div>
+        <small class="pacote">${esc(a.pacote)}${a.loja ? ` · ${esc(a.loja)}` : ""}${a.instalado ? ` · instalado em ${dataBR(a.instalado)}` : ""}</small>
+        ${a.motivos.length ? `<ul class="motivos">${a.motivos.map((m) => `<li class="${m.nivel}">${esc(m.t)}</li>`).join("")}</ul>` : ""}
+      </div>
+      <div class="app-acoes">
+        <button class="mini ${st.confiaveis.has(a.pacote) ? "ativo" : ""}" data-confio="${esc(a.pacote)}" title="Marcar como confiável">${ic("thumbs-up")}${st.confiaveis.has(a.pacote) ? "Confiável" : "Confio"}</button>
+        ${a.desativado ? `<button class="mini" data-reativar="${esc(a.pacote)}">${ic("rotate-ccw")}Reativar</button>` : ""}
+      </div></div>`;
+  }
+  function resultadoHtml() {
+    const r = st.resultado, verbo = r.tipo === "remover" ? "removidos" : "desativados";
+    return `<section class="cartao resultado">
+      <div class="cab">${ic("circle-check")}<h2>${r.ok.length} ${r.ok.length === 1 ? "app" : "apps"} ${verbo}</h2><button class="btn-icone" id="btnFecharRes" aria-label="Fechar">${ic("x")}</button></div>
+      ${r.admin.length ? `<div class="alerta">${ic("triangle-alert")}<div><b>${r.admin.length} ${r.admin.length === 1 ? "app é" : "apps são"} administrador do dispositivo</b> e o Android não deixa remover assim: ${r.admin.map((a) => esc(a.nome)).join(", ")}.
+        <br>Abra a tela abaixo no celular, desmarque o app e depois tente remover de novo. Se não der, a saída mais segura é a <b>restauração de fábrica</b>.
+        <button class="btn" id="btnAdmins">${ic("settings")}Abrir tela de administradores no celular</button></div></div>` : ""}
+      ${r.falha.length ? `<div class="alerta">${ic("info")}<div><b>Não deu certo com ${r.falha.length}:</b><ul>${r.falha.map((f) => `<li>${esc(f.a.nome)} — ${esc(f.out || "sem resposta")}</li>`).join("")}</ul>
+        Alguns apps de fábrica não podem ser mexidos. Tente <b>Desativar</b> no lugar de Remover.</div></div>` : ""}
+      <p class="nota">Dica: depois de limpar, reinicie o celular e faça uma nova varredura.</p></section>`;
+  }
+  function flagraHtml() {
+    const f = st.flagra;
+    const linhas = f.pacs.map((p) => {
+      const a = st.apps.find((x) => x.pacote === p);
+      return `<li>${a ? `<b>${esc(a.nome)}</b> <small>${esc(p)}</small> <span class="nivel ${(NIVEL[a.nivel] || NIVEL.ok)[1]}">${(NIVEL[a.nivel] || NIVEL.ok)[0]}</span> <button class="link" data-ir="${esc(p)}">ver na lista</button>`
+        : `<b>${esc(p)}</b> <small>${st.apps.length ? "app do sistema, de fábrica ou já removido" : "faça a varredura para ver detalhes"}</small>`}</li>`;
+    }).join("");
+    return `<section class="cartao" id="cardFlagra">
+      <div class="cab">${ic("crosshair")}<h2>Quem estava na tela agora</h2><button class="btn-icone" id="btnFecharFlagra" aria-label="Fechar">${ic("x")}</button></div>
+      ${f.pacs.length ? `<p class="nota">O primeiro da lista é o que estava aberto no momento; os outros são os últimos usados. Se a propaganda estava na tela, o culpado costuma ser o primeiro que não é um app que você abriu.</p><ol class="flagra">${linhas}</ol>`
+        : `<p class="nota">Não havia nenhum app na frente (só a tela inicial). Toque em “Pegar no flagra” <b>enquanto a propaganda estiver aparecendo</b>.</p>`}
+    </section>`;
+  }
+  function historicoHtml() {
+    if (!st.historico.length) return `<div class="cab">${ic("history")}<h2>Histórico</h2></div><p class="vazio">As varreduras aparecem aqui.</p>`;
+    return `<div class="cab">${ic("history")}<h2>Histórico</h2></div><div class="hist">${st.historico.map((h) => {
+      const r = h.resumo || {}, ac = r.acoes || [];
+      const rem = ac.filter((x) => x.acao === "remover").length, des = ac.filter((x) => x.acao === "desativar").length, cache = ac.find((x) => x.acao === "cache");
+      return `<div class="hist-linha"><b>${esc(h.aparelho || "Celular")}</b><small>${new Date(h.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} · Android ${esc(h.android || "")}</small>
+        <span>${r.alto || 0} perigosos · ${r.medio || 0} suspeitos${rem ? ` · ${rem} removidos` : ""}${des ? ` · ${des} desativados` : ""}${cache ? ` · cache limpo` : ""}</span></div>`;
+    }).join("")}</div>`;
+  }
+  function desenharHistorico() { const el = document.getElementById("historico"); if (el) el.innerHTML = historicoHtml(); }
+
+  iniciar();
+})();
