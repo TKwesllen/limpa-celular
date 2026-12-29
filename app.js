@@ -137,7 +137,7 @@
       st.apps = lista.map((a) => ({ ...a, nome: R.nomeAmigavel(a.pacote), desativado: st.desativados.has(a.pacote), ...R.avaliar(a, ctx) }))
         .sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
       st.marcados = new Set(st.apps.filter((a) => a.preMarcar).map((a) => a.pacote));
-      st.filtro = "suspeitos";
+      st.filtro = "suspeitos"; st.baseConsultada = null;
       await salvarVarredura();
       aviso(`Varredura concluída: ${st.apps.length} apps instalados`);
     } catch (e) { console.error(e); aviso("A varredura parou: " + (e.message || e), true); }
@@ -155,7 +155,7 @@
     return {
       total: st.apps.length, alto: s.filter((a) => a.nivel === "alto").length, medio: s.filter((a) => a.nivel === "medio").length,
       livre_kb: st.armaz ? st.armaz.livreKb : null,
-      suspeitos: s.slice(0, 150).map((a) => ({ p: a.pacote, n: a.nivel, m: a.motivos.map((x) => x.t).slice(0, 6) })),
+      suspeitos: s.slice(0, 150).map((a) => ({ p: a.pacote, n: a.nivel, m: a.motivos.map((x) => x.t).slice(0, 6), v: a.virus ? a.virus.assinatura || "sim" : undefined })),
       acoes: st.acoes.slice(-200),
     };
   }
@@ -311,7 +311,7 @@
   function ligar() {
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
     on("btnConectar", conectar); on("btnDesc", desconectar); on("btnVarrer", varrer); on("btnCache", limparCache); on("btnFlagra", pegarNoFlagra);
-    on("btnRemover", () => agir("remover")); on("btnDesativar", () => agir("desativar")); on("btnAdmins", abrirAdmins);
+    on("btnRemover", () => agir("remover")); on("btnDesativar", () => agir("desativar")); on("btnAdmins", abrirAdmins); on("btnBase", consultarBase);
     on("btnFecharRes", () => { st.resultado = null; desenhar(); });
     on("btnFecharFlagra", () => { st.flagra = null; desenhar(); });
     $app.querySelectorAll("[data-filtro]").forEach((b) => (b.onclick = () => { st.filtro = b.dataset.filtro; desenhar(); }));
@@ -352,6 +352,10 @@
         ${st.desativados.size ? `<button data-filtro="desativados" class="${st.filtro === "desativados" ? "ativo" : ""}">Desativados (${st.apps.filter((a) => a.desativado).length})</button>` : ""}
       </div>
       <p class="nota">Apps de empresas grandes vindos da loja (Samsung, Google, Mercado Livre, Facebook, bancos…) ficam de fora — a não ser que sejam clones instalados por fora. Já vêm marcados os perigosos e os de limpeza, antivírus, bateria, lanterna, QR Code e PDF. <b>Desmarque o que você instalou de propósito</b> ou toque em “Confio”.</p>
+      <div class="base-virus ${st.baseConsultada && st.baseConsultada.achados ? "ruim" : ""}">${ic("shield-alert")}
+        <span>${st.baseConsultada ? (st.baseConsultada.achados ? `<b>${st.baseConsultada.achados} ${st.baseConsultada.achados === 1 ? "vírus conhecido encontrado" : "vírus conhecidos encontrados"}</b> em ${st.baseConsultada.total} apps consultados.`
+          : `<b>Nenhum vírus conhecido</b> nos ${st.baseConsultada.total} apps consultados na MalwareBazaar.`) : `Confira os apps numa base mundial de vírus (MalwareBazaar). Apps de empresas conhecidas ficam de fora.`}</span>
+        <button class="btn" id="btnBase" ${st.ocupado ? "disabled" : ""}>${ic("search")}${st.baseConsultada ? "Consultar de novo" : "Consultar base de vírus"}</button></div>
       <div class="sel-rapida"><button class="link" id="btnMarcarTodos">Marcar todos da lista</button><button class="link" id="btnDesmarcar">Desmarcar todos</button></div>
       <div class="apps">${lista.length ? lista.map(appHtml).join("") : `<p class="vazio">${st.filtro === "suspeitos" ? "Nenhum app suspeito encontrado 🎉" : "Nada aqui."}</p>`}</div>
       <div class="barra-acao" id="barraAcao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
@@ -395,6 +399,7 @@
         ${a.instalado ? `<dt>Instalado em</dt><dd>${dataBR(a.instalado)}${a.deFabrica ? " <small>(data padrão de app de fábrica — não é a data real)</small>" : ""}</dd>` : ""}
         ${a.atualizado ? `<dt>Última atualização</dt><dd>${dataBR(a.atualizado)}</dd>` : ""}
         ${a.apk ? `<dt>Arquivo</dt><dd><small>${esc(a.apk)}</small></dd>` : ""}
+        ${a.hash ? `<dt>SHA-256</dt><dd><small>${esc(a.hash)}</small> ${a.virus ? `<b class="txt-ruim">— vírus: ${esc(a.virus.assinatura || "conhecido")}</b>` : "<small>(não está na base de vírus)</small>"}</dd>` : ""}
       </dl>
       ${importantes.length ? `<p class="det-tit">O que ele pode fazer</p><ul class="perms">${importantes.map((x) => `<li>${esc(NOMES_PERM[x])}</li>`).join("")}</ul>` : ""}
       ${outras.length ? `<details class="det-mais"><summary>Outras ${outras.length} permissões</summary><p>${outras.map(esc).join(", ")}</p></details>` : ""}
@@ -404,6 +409,56 @@
         <a class="mini" href="https://www.google.com/search?q=${encodeURIComponent('"' + a.pacote + '"')}" target="_blank" rel="noopener noreferrer">${ic("search")}Pesquisar no Google</a>
       </div></div>`;
   }
+  // ---------------- base de vírus (MalwareBazaar) ----------------
+  async function consultarBase() {
+    if (!st.cel || st.ocupado || !st.apps.length) return;
+    const alvos = st.apps.filter((a) => !a.empresa && a.nivel !== "confiavel" && a.apk && /^\/[\w\/.~=+-]+\.apk$/.test(a.apk));
+    if (!alvos.length) return aviso("Nenhum app para consultar (só apps de empresas conhecidas)");
+    st.ocupado = true;
+    const hashDe = {};
+    try {
+      const LOTE = 6;
+      for (let i = 0; i < alvos.length; i += LOTE) {
+        const parte = alvos.slice(i, i + LOTE);
+        st.progresso = { t: `Calculando a impressão digital dos apps… ${Math.min(i + LOTE, alvos.length)} de ${alvos.length}`, p: Math.round((80 * i) / alvos.length) }; desenharProgresso();
+        const out = await sh(parte.map((a) => `sha256sum "${a.apk}" 2>/dev/null`).join("; "));
+        for (const l of out.split(/\r?\n/)) {
+          const m = l.trim().match(/^([a-f0-9]{64})\s+(\S+)$/);
+          if (m) { const a = parte.find((x) => x.apk === m[2]); if (a) hashDe[a.pacote] = m[1]; }
+        }
+      }
+      const hashes = Object.values(hashDe);
+      if (!hashes.length) throw new Error("não consegui ler os arquivos dos apps");
+      st.progresso = { t: `Consultando ${hashes.length} apps na base de vírus MalwareBazaar…`, p: 85 }; desenharProgresso();
+      const achados = {};
+      for (let i = 0; i < hashes.length; i += 100) {
+        const { data, error } = await sb.functions.invoke("limpeza-malware", { body: { hashes: hashes.slice(i, i + 100) } });
+        if (error) {
+          let det = ""; try { det = (await error.context.json()).erro; } catch (e) { /* sem detalhe */ }
+          throw new Error(det === "sem_chave" ? "a chave da MalwareBazaar ainda não foi cadastrada no Supabase"
+            : det === "chave_invalida" ? "a chave da MalwareBazaar está errada" : (error.message || "falha na consulta"));
+        }
+        Object.assign(achados, data.achados || {});
+      }
+      let n = 0;
+      st.apps = st.apps.map((a) => {
+        const h = hashDe[a.pacote]; if (!h) return a;
+        const x = achados[h];
+        if (!x) return { ...a, hash: h, baseOk: true };
+        n++;
+        const nome = x.assinatura || (x.tags || []).join(", ") || "malware";
+        return { ...a, hash: h, virus: x, nivel: "alto", preMarcar: true,
+          motivos: [{ t: `Vírus conhecido na base MalwareBazaar: ${nome}`, nivel: "alto" }, ...a.motivos] };
+      });
+      st.apps.forEach((a) => { if (a.virus) st.marcados.add(a.pacote); });
+      st.apps.sort((a, b) => ordemNivel(a.nivel) - ordemNivel(b.nivel) || a.nome.localeCompare(b.nome, "pt-BR"));
+      st.baseConsultada = { total: hashes.length, achados: n, em: new Date() };
+      await registrarAcao({ acao: "base", consultados: hashes.length, virus: n });
+      aviso(n ? `Atenção: ${n} ${n === 1 ? "app é vírus conhecido" : "apps são vírus conhecidos"}!` : `Nenhum dos ${hashes.length} apps está na base de vírus`, !!n);
+    } catch (e) { aviso("Não consegui consultar a base: " + (e.message || e), true); }
+    st.ocupado = false; st.progresso = null; desenhar();
+  }
+
   async function abrirInfoNoCelular(p) {
     if (!PACOTE_OK.test(p)) return;
     await sh(`am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:${p}`);
@@ -440,7 +495,7 @@
       const r = h.resumo || {}, ac = r.acoes || [];
       const rem = ac.filter((x) => x.acao === "remover").length, des = ac.filter((x) => x.acao === "desativar").length, cache = ac.find((x) => x.acao === "cache");
       return `<div class="hist-linha"><b>${esc(h.aparelho || "Celular")}</b><small>${new Date(h.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} · Android ${esc(h.android || "")}</small>
-        <span>${r.alto || 0} perigosos · ${r.medio || 0} suspeitos${rem ? ` · ${rem} removidos` : ""}${des ? ` · ${des} desativados` : ""}${cache ? ` · cache limpo` : ""}</span></div>`;
+        <span>${r.alto || 0} perigosos · ${r.medio || 0} suspeitos${rem ? ` · ${rem} removidos` : ""}${des ? ` · ${des} desativados` : ""}${cache ? ` · cache limpo` : ""}${(() => { const b = ac.filter((x) => x.acao === "base").pop(); return b ? ` · base de vírus: ${b.virus ? b.virus + " encontrado(s)" : "limpo"}` : ""; })()}</span></div>`;
     }).join("")}</div>`;
   }
   function desenharHistorico() { const el = document.getElementById("historico"); if (el) el.innerHTML = historicoHtml(); }

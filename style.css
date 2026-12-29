@@ -131,3 +131,9 @@ h1 { margin: 10px 0 4px; font-size: 1.5rem; }
 .det-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 a.mini { color: inherit; text-decoration: none; }
 @media (max-width: 560px) { .perms { columns: 1; } }
+.base-virus { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--cartao-2); border: 1px solid var(--borda); border-radius: 14px; padding: 12px; margin: 10px 0; }
+.base-virus > .ic { color: var(--ciano); }
+.base-virus span { flex: 1; min-width: 200px; font-size: .9rem; }
+.base-virus.ruim { border-color: rgba(255, 93, 108, .5); background: var(--vermelho-suave); }
+.base-virus.ruim > .ic { color: var(--vermelho); }
+.txt-ruim { color: var(--vermelho); }
