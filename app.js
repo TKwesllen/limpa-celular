@@ -87,7 +87,7 @@
     document.getElementById("marcaTopo").innerHTML = logoHtml();
     document.getElementById("menu").innerHTML = [
       ["inicio", "house", "Visão geral"], ["varredura", "scan-line", "Varredura"], ["relatorios", "file-text", "Relatórios"],
-      ["config", "sun", "Configurações"], ["sair", "log-out", "Sair"],
+      ["config", "settings", "Configurações"], ["sair", "log-out", "Sair"],
     ].map(([k, i, t]) => `<button class="menu-item" data-nav="${k}">${ic(i)}<span>${t}</span></button>`).join("");
     document.getElementById("btnTema").innerHTML = ic("sun");
     document.getElementById("btnSair").innerHTML = ic("log-out");
