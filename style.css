@@ -43,7 +43,14 @@ b { font-weight: 600; }
 /* ---------- moldura ---------- */
 .moldura { display: flex; min-height: 100vh; }
 .lateral { width: 227px; flex: none; background: var(--lateral); border-right: 1px solid var(--linha); padding: 22px 18px; }
-.lateral-dentro { position: sticky; top: 22px; }
+.lateral-dentro { position: sticky; top: 22px; height: calc(100vh - 44px); display: flex; flex-direction: column; }
+.usuario { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 12px 10px; border-top: 1px solid var(--linha); }
+.usuario-ava { width: 32px; height: 32px; border-radius: 50%; background: var(--roxo-fundo); border: 1px solid var(--roxo-borda); color: var(--roxo-txt); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; flex: none; }
+.usuario > div { min-width: 0; }
+.usuario small { display: block; color: var(--suave); font-size: 11.5px; }
+.usuario b { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.so-mob-bloco { display: none !important; }
+.usuario-mob { background: var(--cartao); border: 1px solid var(--linha); border-radius: 14px; margin: 0 0 14px; }
 .lateral-marca { display: flex; align-items: center; padding: 0 2px 0; height: 40px; margin-bottom: 50px; }
 .logo { width: 32px; height: 34px; display: inline-flex; flex: none; }
 .logo svg { width: 100%; height: 100%; }
@@ -319,6 +326,7 @@ body.deslogado .aviso { left: 50%; right: auto; transform: translateX(-50%); wid
   .so-pc { display: none !important; }
   .so-mob { display: inline !important; }
   .btn-icone.so-mob { display: inline-flex !important; }
+  .so-mob-bloco { display: flex !important; }
   .lateral { display: none; }
   .topo { height: 48px; padding: 0 12px 0 15px; }
   .topo-marca { display: flex; flex: 1; }

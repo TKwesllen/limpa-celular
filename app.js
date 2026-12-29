@@ -69,6 +69,8 @@
     st.user = data.session ? data.session.user : null;
     if (!st.user) return telaLogin();
     document.body.classList.remove("deslogado");
+    const email = st.user.email || "";
+    document.getElementById("usuario").innerHTML = `<span class="usuario-ava">${esc(email.slice(0, 1).toUpperCase())}</span><div><small>Conectado como</small><b title="${esc(email)}">${esc(email)}</b></div>`;
     await Promise.all([carregarConfiaveis(), carregarConfig().catch(() => { st.cfg = { ...CFG_PADRAO }; })]);
     await limparHistoricoAntigo();
     await carregarHistorico();
@@ -740,7 +742,7 @@
     document.getElementById("migalha").innerHTML = `<span>Nêmesis</span><i>/</i><span>${titulo}</span>`;
     document.title = `${titulo} · Nêmesis`;
     const topo = `<div class="pag-cab"><div class="so-impressao imp-marca">${logoHtml()}</div><h1>${titulo}</h1><p>${sub}</p></div>`;
-    if (st.tela === "config") { $app.innerHTML = topo + configHtml(); ligarConfig(); return; }
+    if (st.tela === "config") { $app.innerHTML = topo + `<div class="usuario usuario-mob so-mob-bloco">${document.getElementById("usuario").innerHTML}</div>` + configHtml(); ligarConfig(); return; }
     if (st.tela === "relatorios") { $app.innerHTML = topo + relatoriosHtml(); ligarRelatorios(); return; }
     if (st.tela === "relatorio" && st.finalizado) {
       $app.innerHTML = topo + relatorioHtml();
