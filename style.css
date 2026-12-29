@@ -137,3 +137,11 @@ a.mini { color: inherit; text-decoration: none; }
 .base-virus.ruim { border-color: rgba(255, 93, 108, .5); background: var(--vermelho-suave); }
 .base-virus.ruim > .ic { color: var(--vermelho); }
 .txt-ruim { color: var(--vermelho); }
+.sistema.ruim { border-color: rgba(255, 93, 108, .45); }
+.sistema .cab .ic { color: var(--ciano); }
+.sistema.ruim .cab .ic { color: var(--vermelho); }
+.sis { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sis li { display: flex; gap: 10px; align-items: flex-start; }
+.sis li.ok .ic { color: var(--ciano); }
+.sis li.ruim .ic { color: var(--vermelho); }
+.sis small { display: block; color: var(--suave); font-size: .84rem; }

@@ -83,6 +83,8 @@
       const info = (await sh("getprop ro.product.manufacturer; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk")).trim().split(/\r?\n/);
       st.info = { fabricante: info[0] || "", modelo: info[1] || "", android: info[2] || "", sdk: Number(info[3]) || 0 };
       st.armaz = R.lerArmazenamento(await sh("df -k /data"));
+      st.arquivos = null; st.sistema = null;
+      checarSistema().then(desenhar).catch((e) => console.warn("sistema", e));
       st.apps = []; st.marcados = new Set(); st.varreduraId = null; st.acoes = []; st.flagra = null;
       aviso("Celular conectado");
     } catch (e) {
@@ -145,6 +147,122 @@
   }
   const ordemNivel = (n) => ({ alto: 0, medio: 1, info: 2, ok: 3, confiavel: 4 }[n] ?? 5);
   const suspeitos = () => st.apps.filter((a) => a.nivel === "alto" || a.nivel === "medio");
+
+  // ---------------- sistema: root, bootloader, atualização ----------------
+  async function checarSistema() {
+    const props = ["ro.build.tags", "ro.build.type", "ro.debuggable", "ro.boot.verifiedbootstate", "ro.boot.flash.locked", "ro.build.version.security_patch", "ro.product.brand"];
+    const out = (await sh(props.map((x) => `getprop ${x}`).join("; ") + "; echo @@SU; ls /system/bin/su /system/xbin/su /sbin/su /su/bin/su /system/sbin/su /vendor/bin/su 2>/dev/null; echo @@MAGISK; pm list packages 2>/dev/null | grep -iE 'magisk|supersu|kingroot|kinguser|topjohnwu|kernelsu|apatch'")).split("@@SU");
+    const v = out[0].split(/\r?\n/).map((x) => x.trim());
+    const [tags, tipo, debug, boot, travado, patch] = v;
+    const [suTxt, magTxt] = (out[1] || "").split("@@MAGISK");
+    const su = suTxt.split(/\r?\n/).map((x) => x.trim()).filter((x) => x.startsWith("/"));
+    const magisk = (magTxt || "").split(/\r?\n/).map((x) => x.replace("package:", "").trim()).filter(Boolean);
+    const itens = [];
+    const add = (ok, t, d) => itens.push({ ok, t, d });
+    if (su.length || magisk.length) add(false, "Celular com root (acesso total ao sistema)", `Encontrado: ${[...su, ...magisk].join(", ")}. Se não foi você que fez, é sinal grave: um vírus pode ter se instalado no sistema. A saída mais segura é restaurar de fábrica.`);
+    else add(true, "Sem root", "Não há sinais de acesso total ao sistema.");
+    const modificado = /test-keys/.test(tags || "") || /userdebug|eng/.test(tipo || "") || debug === "1";
+    if (modificado) add(false, "Sistema não oficial ou modificado", `Assinatura do sistema: ${tags || "?"}, tipo: ${tipo || "?"}. Em aparelho genérico ou de procedência duvidosa, o sistema pode já vir com vírus de fábrica.`);
+    else add(true, "Sistema oficial do fabricante", "O sistema está assinado pelo fabricante.");
+    if (boot === "orange" || travado === "0") add(false, "Bootloader desbloqueado", "Permite trocar o sistema. Se você não desbloqueou, procure a assistência ou restaure o sistema oficial.");
+    else if (boot === "red" || boot === "yellow") add(false, "Verificação do sistema com alerta", `Estado da verificação de inicialização: ${boot}.`);
+    else if (boot === "green") add(true, "Inicialização verificada", "O celular confere o sistema toda vez que liga.");
+    if (patch && /^\d{4}-\d{2}/.test(patch)) {
+      const meses = Math.floor((Date.now() - Date.parse(patch.slice(0, 7) + "-01")) / (30.4 * 864e5));
+      if (meses > 12) add(false, `Atualização de segurança antiga (${patch.slice(0, 7).split("-").reverse().join("/")})`, `Faz ${meses} meses sem correções de segurança: arquivos "armadilha" (PDF, imagem, vídeo) podem explorar falhas antigas. Veja em Configurações → Atualização de software.`);
+      else add(true, `Atualização de segurança em dia (${patch.slice(0, 7).split("-").reverse().join("/")})`, "");
+    }
+    st.sistema = itens;
+  }
+  function sistemaHtml() {
+    if (!st.sistema) return "";
+    const ruins = st.sistema.filter((x) => !x.ok);
+    return `<section class="cartao sistema ${ruins.length ? "ruim" : ""}">
+      <div class="cab">${ic(ruins.length ? "shield-alert" : "shield-check")}<h2>Sistema do celular: ${ruins.length ? `${ruins.length} ${ruins.length === 1 ? "alerta" : "alertas"}` : "tudo certo"}</h2></div>
+      <ul class="sis">${st.sistema.map((x) => `<li class="${x.ok ? "ok" : "ruim"}">${ic(x.ok ? "circle-check" : "triangle-alert")}<div><b>${esc(x.t)}</b>${x.d ? `<small>${esc(x.d)}</small>` : ""}</div></li>`).join("")}</ul>
+    </section>`;
+  }
+
+  // ---------------- arquivos APK guardados (Downloads, WhatsApp, Telegram…) ----------------
+  const aspas = (t) => "'" + String(t).replace(/'/g, "'\\''") + "'";
+  const pastaAmigavel = (f) => {
+    const r = f.replace(/^\/storage\/emulated\/0\//, "").replace(/^\/storage\/[^/]+\//, "Cartão SD/");
+    if (/whatsapp/i.test(r)) return "WhatsApp"; if (/telegram/i.test(r)) return "Telegram"; if (/^download/i.test(r)) return "Downloads";
+    if (/bluetooth/i.test(r)) return "Bluetooth"; if (/^Cartão SD/.test(r)) return "Cartão SD";
+    return r.split("/").slice(0, -1).join("/") || "Armazenamento";
+  };
+  async function procurarArquivos() {
+    if (!st.cel || st.ocupado) return;
+    st.ocupado = true; st.progresso = { t: "Procurando arquivos de instalação (APK) no celular…" }; desenhar();
+    try {
+      const out = await sh(`for d in /storage/emulated/0 $(ls -d /storage/*-* 2>/dev/null); do find "$d" -maxdepth 7 -type f \\( -iname "*.apk" -o -iname "*.apks" -o -iname "*.xapk" -o -iname "*.apkm" \\) -exec stat -c "%s|%Y|%n" {} \\; 2>/dev/null; done | head -300`);
+      const lista = [];
+      for (const l of out.split(/\r?\n/)) {
+        const m = l.match(/^(\d+)\|(\d+)\|(\/storage\/.+)$/);
+        if (m && !lista.some((x) => x.caminho === m[3])) lista.push({ caminho: m[3], nome: m[3].split("/").pop(), tamanho: Number(m[1]), data: new Date(Number(m[2]) * 1000), pasta: pastaAmigavel(m[3]) });
+      }
+      // impressão digital e consulta na base de vírus
+      for (let i = 0; i < lista.length; i += 4) {
+        st.progresso = { t: `Calculando a impressão digital dos arquivos… ${Math.min(i + 4, lista.length)} de ${lista.length}`, p: Math.round((80 * i) / Math.max(1, lista.length)) }; desenharProgresso();
+        const parte = lista.slice(i, i + 4);
+        const r = await sh(parte.map((a) => `sha256sum ${aspas(a.caminho)} 2>/dev/null`).join("; "));
+        for (const l of r.split(/\r?\n/)) {
+          const m = l.trim().match(/^([a-f0-9]{64})\s+(.+)$/);
+          if (m) { const a = parte.find((x) => x.caminho === m[2]); if (a) a.hash = m[1]; }
+        }
+      }
+      const hashes = lista.map((a) => a.hash).filter(Boolean);
+      let consultou = false;
+      if (hashes.length) {
+        st.progresso = { t: `Consultando ${hashes.length} arquivos na base de vírus…`, p: 90 }; desenharProgresso();
+        try {
+          const { data, error } = await sb.functions.invoke("limpeza-malware", { body: { hashes: hashes.slice(0, 150) } });
+          if (!error) { consultou = true; lista.forEach((a) => { if (a.hash && data.achados && data.achados[a.hash]) a.virus = data.achados[a.hash]; }); }
+        } catch (e) { /* sem base: mostra a lista mesmo assim */ }
+      }
+      lista.sort((a, b) => (b.virus ? 1 : 0) - (a.virus ? 1 : 0) || b.data - a.data);
+      st.arquivos = { lista, consultou, marcados: new Set(lista.map((a) => a.caminho)) };
+      const nv = lista.filter((a) => a.virus).length;
+      await registrarAcao({ acao: "arquivos", achados: lista.length, virus: nv });
+      aviso(lista.length ? `${lista.length} ${lista.length === 1 ? "arquivo APK encontrado" : "arquivos APK encontrados"}${nv ? ` — ${nv} com vírus!` : ""}` : "Nenhum arquivo APK guardado no celular", !!nv);
+    } catch (e) { aviso("Não consegui procurar os arquivos: " + (e.message || e), true); }
+    st.ocupado = false; st.progresso = null; desenhar();
+  }
+  async function apagarArquivos() {
+    const A = st.arquivos; if (!A) return;
+    const alvos = A.lista.filter((a) => A.marcados.has(a.caminho));
+    if (!alvos.length || st.ocupado) return;
+    if (!confirm(`Apagar ${alvos.length} ${alvos.length === 1 ? "arquivo" : "arquivos"} do celular?\n\n${alvos.slice(0, 12).map((a) => "• " + a.nome).join("\n")}${alvos.length > 12 ? "\n…" : ""}\n\nSão só os arquivos de instalação: apps já instalados não são afetados.`)) return;
+    st.ocupado = true;
+    let ok = 0;
+    for (const a of alvos) {
+      try { await sh(`rm -f ${aspas(a.caminho)}`); const ainda = (await sh(`ls ${aspas(a.caminho)} 2>/dev/null`)).trim(); if (!ainda) { ok++; A.lista = A.lista.filter((x) => x !== a); A.marcados.delete(a.caminho); } } catch (e) { /* segue */ }
+    }
+    await registrarAcao({ acao: "apagar_arquivos", apagados: ok });
+    st.ocupado = false;
+    aviso(ok === alvos.length ? `${ok} ${ok === 1 ? "arquivo apagado" : "arquivos apagados"}` : `Apaguei ${ok} de ${alvos.length}. Alguns arquivos estão protegidos pelo Android.`, ok !== alvos.length);
+    desenhar();
+  }
+  const tam = (b) => b > 1048576 ? (b / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+  function arquivosHtml() {
+    const A = st.arquivos;
+    const topo = `<div class="cab">${ic("hard-drive")}<h2>Arquivos de instalação (APK) guardados</h2></div>`;
+    if (!A) return `<section class="cartao">${topo}<p class="nota">Golpes costumam chegar como arquivo APK pelo WhatsApp, Telegram ou download (“atualize o app”, “comprovante.apk”). Mesmo sem instalar, o arquivo fica guardado esperando alguém tocar. Procure e apague os que você não reconhece.</p>
+      <button class="btn" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("search")}Procurar arquivos APK</button></section>`;
+    const nv = A.lista.filter((a) => a.virus).length, n = A.marcados.size;
+    return `<section class="cartao">${topo}
+      ${A.lista.length ? `<p class="nota">${A.lista.length} ${A.lista.length === 1 ? "arquivo encontrado" : "arquivos encontrados"}${A.consultou ? (nv ? ` · <b class="txt-ruim">${nv} com vírus conhecido</b>` : " · nenhum está na base de vírus") : " · não consegui consultar a base de vírus agora"}. Todos já vêm marcados: arquivo APK guardado raramente é útil depois de instalar.</p>
+      <div class="apps">${A.lista.map((a) => `<div class="app ${a.virus ? "alto" : "info"}">
+        <label class="marca-app"><input type="checkbox" data-arq="${esc(a.caminho)}" ${A.marcados.has(a.caminho) ? "checked" : ""} aria-label="Selecionar ${esc(a.nome)}"><i></i></label>
+        <div class="app-txt"><div class="app-nome"><b>${esc(a.nome)}</b>${a.virus ? `<span class="nivel alto">Vírus: ${esc(a.virus.assinatura || "conhecido")}</span>` : ""}</div>
+          <small class="pacote">${esc(a.pasta)} · ${tam(a.tamanho)} · ${a.data.toLocaleDateString("pt-BR")}</small>
+          <small class="pacote">${esc(a.caminho)}</small></div></div>`).join("")}</div>
+      <div class="barra-acao"><b>${n} ${n === 1 ? "selecionado" : "selecionados"}</b>
+        <button class="btn" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("rotate-ccw")}Procurar de novo</button>
+        <button class="btn perigo" id="btnApagarArq" ${!n || st.ocupado ? "disabled" : ""}>${ic("trash-2")}Apagar</button></div>`
+      : `<p class="vazio">Nenhum arquivo APK guardado no celular 🎉</p><button class="btn" id="btnArquivos" ${st.ocupado ? "disabled" : ""}>${ic("rotate-ccw")}Procurar de novo</button>`}
+    </section>`;
+  }
 
   async function chaveAparelho() {
     const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("limpa:" + st.cel.serial));
@@ -302,9 +420,11 @@
         </div>
         <div id="progresso">${progressoHtml()}</div>
       </section>
+      ${sistemaHtml()}
       ${st.flagra ? flagraHtml() : ""}
       ${st.resultado ? resultadoHtml() : ""}
-      ${st.apps.length ? listaHtml() : ""}`}
+      ${st.apps.length ? listaHtml() : ""}
+      ${arquivosHtml()}`}
       <section class="cartao" id="historico">${historicoHtml()}</section>`;
     ligar();
   }
@@ -312,6 +432,8 @@
     const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
     on("btnConectar", conectar); on("btnDesc", desconectar); on("btnVarrer", varrer); on("btnCache", limparCache); on("btnFlagra", pegarNoFlagra);
     on("btnRemover", () => agir("remover")); on("btnDesativar", () => agir("desativar")); on("btnAdmins", abrirAdmins); on("btnBase", consultarBase);
+    on("btnArquivos", procurarArquivos); on("btnApagarArq", apagarArquivos);
+    $app.querySelectorAll("[data-arq]").forEach((cx) => (cx.onchange = () => { cx.checked ? st.arquivos.marcados.add(cx.dataset.arq) : st.arquivos.marcados.delete(cx.dataset.arq); desenhar(); }));
     on("btnFecharRes", () => { st.resultado = null; desenhar(); });
     on("btnFecharFlagra", () => { st.flagra = null; desenhar(); });
     $app.querySelectorAll("[data-filtro]").forEach((b) => (b.onclick = () => { st.filtro = b.dataset.filtro; desenhar(); }));
@@ -495,7 +617,7 @@
       const r = h.resumo || {}, ac = r.acoes || [];
       const rem = ac.filter((x) => x.acao === "remover").length, des = ac.filter((x) => x.acao === "desativar").length, cache = ac.find((x) => x.acao === "cache");
       return `<div class="hist-linha"><b>${esc(h.aparelho || "Celular")}</b><small>${new Date(h.criado_em).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })} · Android ${esc(h.android || "")}</small>
-        <span>${r.alto || 0} perigosos · ${r.medio || 0} suspeitos${rem ? ` · ${rem} removidos` : ""}${des ? ` · ${des} desativados` : ""}${cache ? ` · cache limpo` : ""}${(() => { const b = ac.filter((x) => x.acao === "base").pop(); return b ? ` · base de vírus: ${b.virus ? b.virus + " encontrado(s)" : "limpo"}` : ""; })()}</span></div>`;
+        <span>${r.alto || 0} perigosos · ${r.medio || 0} suspeitos${rem ? ` · ${rem} removidos` : ""}${des ? ` · ${des} desativados` : ""}${cache ? ` · cache limpo` : ""}${(() => { const b = ac.filter((x) => x.acao === "base").pop(); return b ? ` · base de vírus: ${b.virus ? b.virus + " encontrado(s)" : "limpo"}` : ""; })()}${(() => { const f = ac.filter((x) => x.acao === "apagar_arquivos").reduce((t, x) => t + (x.apagados || 0), 0); return f ? ` · ${f} arquivo(s) APK apagado(s)` : ""; })()}</span></div>`;
     }).join("")}</div>`;
   }
   function desenharHistorico() { const el = document.getElementById("historico"); if (el) el.innerHTML = historicoHtml(); }
