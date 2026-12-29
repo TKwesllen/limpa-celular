@@ -297,15 +297,37 @@
   // ---------------- ações ----------------
   async function limparCache() {
     if (!st.cel || st.ocupado) return;
-    st.ocupado = true; st.progresso = { t: "Limpando o cache de todos os apps…" }; desenhar();
+    st.ocupado = true; st.progresso = { t: "Preparando a limpeza do cache…", p: 0 }; desenhar();
+    let chave = "limpa_tempo_cache";
+    try { chave += ":" + (await chaveAparelho()); } catch (e) { /* sem chave do aparelho */ }
+    // o Android limpa tudo num comando só e não diz quanto falta: a barra usa o tempo da última vez neste celular
+    let previsto = 40;
+    try { previsto = Math.max(8, Math.min(300, Number(localStorage.getItem(chave)) || 40)); } catch (e) { /* sem armazenamento */ }
+    const inicio = Date.now();
+    let antes = null, liberadoAgora = 0, terminou = false;
     try {
-      const antes = R.lerArmazenamento(await sh("df -k /data"));
-      await sh("pm trim-caches 999999999999");
+      antes = R.lerArmazenamento(await sh("df -k /data"));
+      const limpeza = sh("pm trim-caches 999999999999").finally(() => { terminou = true; });
+      // enquanto limpa, mede o espaço liberado (segunda conexão com o celular) e anda a barra
+      while (!terminou) {
+        await Promise.race([limpeza.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+        if (terminou) break;
+        try { const agora = R.lerArmazenamento(await sh("df -k /data")); if (agora && antes) liberadoAgora = Math.max(0, agora.livreKb - antes.livreKb); } catch (e) { /* segue */ }
+        const seg = (Date.now() - inicio) / 1000;
+        const p = Math.min(95, Math.round((seg / previsto) * 90));
+        const resta = Math.max(0, Math.round(previsto - seg));
+        st.progresso = { t: `Limpando o cache de todos os apps… ${liberadoAgora > 1024 ? mb(liberadoAgora) + " liberados até agora · " : ""}${resta > 0 ? `faltam uns ${resta < 60 ? resta + " s" : Math.ceil(resta / 60) + " min"}` : "quase lá"}`, p };
+        desenharProgresso();
+      }
+      await limpeza;
+      const seg = Math.round((Date.now() - inicio) / 1000);
+      try { localStorage.setItem(chave, String(seg)); } catch (e) { /* sem armazenamento */ }
+      st.progresso = { t: "Conferindo o espaço liberado…", p: 100 }; desenharProgresso();
       const depois = R.lerArmazenamento(await sh("df -k /data"));
       st.armaz = depois;
       const liberado = antes && depois ? Math.max(0, depois.livreKb - antes.livreKb) : 0;
-      await registrarAcao({ acao: "cache", liberado_kb: liberado });
-      aviso(liberado > 1024 ? `Cache limpo: ${mb(liberado)} liberados` : "Cache limpo (não havia muito acumulado)");
+      await registrarAcao({ acao: "cache", liberado_kb: liberado, segundos: seg });
+      aviso(liberado > 1024 ? `Cache limpo em ${seg} s: ${mb(liberado)} liberados` : `Cache limpo em ${seg} s (não havia muito acumulado)`);
     } catch (e) { aviso("Não consegui limpar o cache: " + (e.message || e), true); }
     st.ocupado = false; st.progresso = null; desenhar();
   }
@@ -382,13 +404,15 @@
   }
 
   // ---------------- tela ----------------
+  const aplicarLarguras = (raiz) => raiz.querySelectorAll("[data-w]").forEach((i) => (i.style.width = Math.max(0, Math.min(100, Number(i.dataset.w) || 0)) + "%"));
   function desenharProgresso() {
     const el = document.getElementById("progresso");
     if (!el) return desenhar();
     el.innerHTML = progressoHtml();
+    aplicarLarguras(el);
   }
   const progressoHtml = () => st.progresso ? `<div class="progresso">${ic("loader", "gira")}<span>${esc(st.progresso.t)}</span>
-      ${st.progresso.p !== undefined ? `<div class="barra"><i style="width:${st.progresso.p}%"></i></div>` : ""}</div>` : "";
+      ${st.progresso.p !== undefined ? `<div class="barra"><i data-w="${st.progresso.p}"></i></div>` : ""}</div>` : "";
 
   function desenhar() {
     if (!st.user) return;
@@ -412,7 +436,7 @@
         <div class="ap-topo"><span class="selo-grande">${ic("smartphone")}</span>
           <div><b>${esc(st.info.fabricante)} ${esc(st.info.modelo)}</b><small>Android ${esc(st.info.android)}${st.armaz ? ` · ${gb(st.armaz.livreKb)} livres de ${gb(st.armaz.totalKb)}` : ""}</small></div>
           <button class="btn-icone" id="btnDesc" aria-label="Desconectar" title="Desconectar">${ic("unplug")}</button></div>
-        ${st.armaz ? `<div class="barra armaz"><i style="width:${Math.round(100 * st.armaz.usadoKb / st.armaz.totalKb)}%"></i></div>` : ""}
+        ${st.armaz ? `<div class="barra armaz"><i data-w="${Math.round(100 * st.armaz.usadoKb / st.armaz.totalKb)}"></i></div>` : ""}
         <div class="acoes-grade">
           <button class="btn primario" id="btnVarrer" ${st.ocupado ? "disabled" : ""}>${ic("search")}${st.apps.length ? "Varrer de novo" : "Varrer o celular"}</button>
           <button class="btn" id="btnCache" ${st.ocupado ? "disabled" : ""}>${ic("sparkles")}Limpar cache</button>
@@ -426,6 +450,7 @@
       ${st.apps.length ? listaHtml() : ""}
       ${arquivosHtml()}`}
       <section class="cartao" id="historico">${historicoHtml()}</section>`;
+    aplicarLarguras($app);
     ligar();
   }
   function ligar() {
